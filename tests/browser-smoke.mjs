@@ -130,6 +130,39 @@ try{
  assert.match(await cdp.eval('document.body.textContent'),/PRIVATE/)
  console.log('PASS: fork into private Space')
 
+
+ // Export through the same store method that the UI's EXPORT JSON action uses,
+ // then import that file through the actual new Space file-picker form.
+ const exportValidated=await cdp.eval(`(async()=>{
+  const db=await import('./src/store.js')
+  window.__baseOriginalForkHash=location.hash
+  window.__basePortableJson=await db.exportPortableSpace(location.hash.slice(7))
+  const exported=JSON.parse(window.__basePortableJson)
+  return exported.format==='org.base.space'&&exported.version===1&&
+   exported.materials.some(m=>m.title==='Browser-tested observation')
+ })()`)
+ assert.equal(exportValidated,true,'Export did not serialize the complete portable Space')
+ console.log('PASS: export complete Space as v1 interchange')
+
+ await cdp.eval(`location.hash='#mine'`)
+ await cdp.until(`!!document.querySelector('[data-action="import-space"]')`,'Import Space entrypoint')
+ await cdp.eval(`document.querySelector('[data-action="import-space"]').click()`)
+ await cdp.until(`!!document.querySelector('form[data-form="import-space"]')`,'Import Space file chooser')
+ await cdp.eval(`(()=>{
+  const form=document.querySelector('form[data-form="import-space"]')
+  const file=new File([window.__basePortableJson],'research.base.json',{type:'application/json'})
+  const transfer=new DataTransfer()
+  transfer.items.add(file)
+  form.elements.namedItem('file').files=transfer.files
+  form.requestSubmit()
+ })()`)
+ await cdp.until(`location.hash.startsWith('#space/') &&
+   location.hash!==window.__baseOriginalForkHash &&
+   document.querySelector('.space-title')?.textContent?.includes('— fork')`,'independent imported Space')
+ assert.match(await cdp.eval('document.body.textContent'),/PRIVATE/)
+ assert.match(await cdp.eval('document.body.textContent'),/Browser-tested observation/)
+ console.log('PASS: import a new private Space from JSON through browser form')
+
  assert.deepEqual(cdp.exceptions,[], 'Uncaught JavaScript browser exceptions: '+cdp.exceptions.join('; '))
  console.log('PASS: no uncaught browser JavaScript exceptions')
 }finally{
