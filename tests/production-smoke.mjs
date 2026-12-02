@@ -20,3 +20,16 @@ const response=await fetch(edge,{
 assert.equal(response.status,400,'Edge endpoint did not reject malformed submission; HTTP '+response.status)
 assert.equal(response.headers.get('access-control-allow-origin'),'https://parc-labs.github.io')
 console.log('Base site, deployed client and public Edge validation are healthy.')
+
+
+const manifest=JSON.parse(await get(site+'protocol/manifest.json'))
+assert.equal(manifest.format,'org.base.space')
+assert.equal(manifest.version,1)
+assert.equal(manifest.capabilities.public_read,true)
+const readApi='https://niotfttsjntivmpizrnc.supabase.co/functions/v1/base-public-space'
+for(const [query,expected] of [['?id=invalid',400],['?id=00000000-0000-4000-8000-000000000001',404]]){
+ const result=await fetch(readApi+query,{signal:AbortSignal.timeout(15_000)})
+ assert.equal(result.status,expected,'Public Space endpoint returned HTTP '+result.status)
+ assert.equal(result.headers.get('access-control-allow-origin'),'*')
+}
+console.log('Base protocol manifest and public read endpoint are healthy.')
