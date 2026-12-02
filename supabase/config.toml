@@ -1,2 +1,5 @@
 [functions.base-public-form]
 verify_jwt = false
+
+[functions.base-public-space]
+verify_jwt = false
