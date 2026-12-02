@@ -19,7 +19,7 @@ function httpsUrl(value,label,base){
  const raw=string(value,label,2048,1)
  if(/\s/.test(raw))throw new Error(label+' cannot contain whitespace.')
  let parsed
- try{parsed=new URL(raw,base)}catch{throw new Error(label+' must be an HTTPS URL.')}
+ try{parsed=base?new URL(raw,base):new URL(raw)}catch{throw new Error(label+' must be an HTTPS URL.')}
  if(parsed.protocol!=='https:'||parsed.username||parsed.password||parsed.href.length>2048)
   throw new Error(label+' must be a valid HTTPS URL without credentials.')
  return parsed.href
