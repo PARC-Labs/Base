@@ -3,12 +3,15 @@ on:
   workflow_dispatch:
   schedule:
     - cron: '18 7 * * *'
-  push:
-    branches: [main]
+  # On deployments, check only after Pages publishes the new artifact.
+  workflow_run:
+    workflows: [Publish Base preview]
+    types: [completed]
 permissions:
   contents: read
 jobs:
   check-live:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
