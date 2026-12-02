@@ -2,7 +2,7 @@
 
 **Status:** experimental interoperability format; not yet a distributed network protocol.
 
-Base Spaces can be exported to a versioned JSON document and imported by other v1-compatible implementations. The canonical machine-readable contract is [space-v1.schema.json](./space-v1.schema.json). This specification is public, independently implementable, and intentionally free of Supabase-specific IDs, bearer credentials and proprietary SDK requirements.
+Base Spaces can be exported to a versioned JSON document and imported by other v1-compatible implementations. The canonical machine-readable contract is [space-v1.schema.json](./space-v1.schema.json). This specification is publicly readable and technically independent of Supabase-specific IDs, bearer credentials and proprietary SDK requirements. **Licensing is not yet open:** the repository currently reserves all rights. A separate protocol/specification licence would be required before promising third parties permission to redistribute the schema or reuse protected specification text. No licence to the Base name or trademarks is implied.
 
 ## Identity and provenance
 
