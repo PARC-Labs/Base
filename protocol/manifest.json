@@ -1,0 +1,17 @@
+{
+  "protocol": "Base Space Interchange",
+  "format": "org.base.space",
+  "version": 1,
+  "schema": "https://parc-labs.github.io/Base/protocol/space-v1.schema.json",
+  "docs": "https://github.com/PARC-Labs/Base/blob/main/protocol/README.md",
+  "public_space_endpoint": "https://niotfttsjntivmpizrnc.supabase.co/functions/v1/base-public-space?id={space_id}",
+  "authentication": "none (public Spaces only)",
+  "capabilities": {
+    "export_json": true,
+    "import_json": true,
+    "public_read": true,
+    "independent_identity": false,
+    "federation": false,
+    "native_media_transfer": false
+  }
+}
