@@ -23,10 +23,11 @@ jobs:
         run: npm run check && npm test && npm run e2e
       - name: Prepare static site
         run: |
-          mkdir -p dist/src dist/assets
+          mkdir -p dist/src dist/assets dist/protocol
           cp index.html dist/
           cp src/*.js src/*.css dist/src/
           cp assets/* dist/assets/
+          cp protocol/*.json protocol/*.md dist/protocol/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: ./dist
