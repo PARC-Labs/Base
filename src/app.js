@@ -1,6 +1,7 @@
 import * as db from './store.js'
 import {config} from './config.js'
 import {mediaTitle} from './media.js'
+import {MAX_PORTABLE_BYTES} from './portable.js'
 import {escapeHtml as e,safeUrl,shortDate} from './utils.js'
 
 const root=document.getElementById('app')
@@ -69,7 +70,7 @@ async function mine(){
  if(!user)return signInPage()
  if(!member)return shell('<section class="form-layout"><h1 class="screen-label">MEMBERSHIP PENDING</h1><p class="notice">Access requires approval.</p><a class="text-btn" href="#apply">MEMBERSHIP ↗</a></section>','mine')
  const spaces=await db.listSpaces('mine')
- return shell(`<section class="collection-page"><div class="collection-head"><h1>MY SPACES</h1><a href="#new" class="text-btn">+ NEW SPACE</a></div>${displaySpaces(spaces)}</section>`,'mine')
+ return shell(`<section class="collection-page"><div class="collection-head"><h1>MY SPACES</h1><div class="form-actions"><button class="text-btn" data-action="import-space">IMPORT SPACE ↑</button><a href="#new" class="text-btn">+ NEW SPACE</a></div></div>${displaySpaces(spaces)}</section>`,'mine')
 }
 function materialHtml(m,mode,edit=false){
  const searchText=[m.title,m.body,m.type,m.url].filter(Boolean).join(' ').toLowerCase()
@@ -112,7 +113,7 @@ async function spacePage(spaceId){
  const materialView=`<div class="material-searchbar" ${s.materials.length>6?'':'hidden'}><label for="material-search" class="visually-hidden">Search materials</label><input id="material-search" type="search" placeholder="SEARCH MATERIAL" value="${e(appState.materialSearch)}" aria-label="Search material in this Space"><span class="micro" id="material-search-count">${matching.length} / ${s.materials.length}</span></div><div class="${appState.view==='grid'?'materials':'document-view'}" ${editable?'data-media-dropzone="true"':''}>${s.materials.map(m=>materialHtml(m,appState.view,editable)).join('')}</div><p class="micro material-no-results" id="material-no-results" ${!appState.materialSearch||matching.length?'hidden':''}>No matching material.</p>`
  const body=appState.view==='build'?buildView(s,editable):appState.view==='operate'?operationView(logs,releases,editable):materialView
  const hasSide=owner||releases.length>0
- return shell(`<section class="space-hero"><h1 class="space-title">${e(s.title)}</h1>${s.summary?`<p class="space-summary">${e(s.summary)}</p>`:''}<div class="space-meta"><span>${e(s.visibility.toUpperCase())}</span><span>${s.materials.length} MATERIAL${s.materials.length===1?'':'S'}</span>${s.parent_release_id?'<span>FORK</span>':''}</div></section><nav class="tabbar" aria-label="Space views"><button class="tab ${appState.view==='grid'?'active':''}" data-action="view" data-view="grid">GRID</button><button class="tab ${appState.view==='doc'?'active':''}" data-action="view" data-view="doc">DOCUMENT</button><button class="tab ${appState.view==='build'?'active':''}" data-action="view" data-view="build">BUILD</button><button class="tab ${appState.view==='operate'?'active':''}" data-action="view" data-view="operate">OPERATE</button><span class="spacer"></span>${editable?'<button class="text-btn" data-action="upload-media">+ UPLOAD</button><button class="text-btn" data-action="add-material">+ ADD</button>':''}<button class="text-btn" data-action="copy-link">SHARE ↗</button></nav><div class="split ${hasSide?'':'split-full'}"><section>${body}${connectedSpacesHtml(connections,editable)}</section>${hasSide?`<aside class="aside"><div class="space-actions">${owner?'<button class="text-btn" data-action="edit-space">EDIT</button><button class="text-btn" data-action="invite">INVITE</button>':''}</div>${owner?`<div class="releases"><div class="section-head"><h3>COLLABORATORS</h3></div>${collaborators.length?collaborators.map(c=>`<div class="release-row"><span>${e(c.email)}</span><button class="text-btn small-link" data-action="revoke-collaborator" data-email="${e(c.email)}">REVOKE</button></div>`).join(''):'<p class="micro">No collaborators yet.</p>'}</div>`:''}${owner||releases.length?`<div class="releases"><div class="section-head"><h3>RELEASES</h3>${owner?'<button class="text-btn" data-action="release">+ RELEASE</button>':''}</div>${releases.map(r=>`<div class="release-row"><span>v${e(r.version)} · ${shortDate(r.created_at)}</span>${s.visibility==='public'&&member?`<button class="text-btn" data-action="fork" data-release="${e(r.id)}">FORK ↗</button>`:''}</div>`).join('')}</div>`:''}</aside>`:''}</div>`,'space')
+ return shell(`<section class="space-hero"><h1 class="space-title">${e(s.title)}</h1>${s.summary?`<p class="space-summary">${e(s.summary)}</p>`:''}<div class="space-meta"><span>${e(s.visibility.toUpperCase())}</span><span>${s.materials.length} MATERIAL${s.materials.length===1?'':'S'}</span>${s.parent_release_id?'<span>FORK</span>':''}</div></section><nav class="tabbar" aria-label="Space views"><button class="tab ${appState.view==='grid'?'active':''}" data-action="view" data-view="grid">GRID</button><button class="tab ${appState.view==='doc'?'active':''}" data-action="view" data-view="doc">DOCUMENT</button><button class="tab ${appState.view==='build'?'active':''}" data-action="view" data-view="build">BUILD</button><button class="tab ${appState.view==='operate'?'active':''}" data-action="view" data-view="operate">OPERATE</button><span class="spacer"></span>${editable?'<button class="text-btn" data-action="upload-media">+ UPLOAD</button><button class="text-btn" data-action="add-material">+ ADD</button>':''}<button class="text-btn" data-action="export-space">EXPORT JSON ↓</button><button class="text-btn" data-action="copy-link">SHARE ↗</button></nav><div class="split ${hasSide?'':'split-full'}"><section>${body}${connectedSpacesHtml(connections,editable)}</section>${hasSide?`<aside class="aside"><div class="space-actions">${owner?'<button class="text-btn" data-action="edit-space">EDIT</button><button class="text-btn" data-action="invite">INVITE</button>':''}</div>${owner?`<div class="releases"><div class="section-head"><h3>COLLABORATORS</h3></div>${collaborators.length?collaborators.map(c=>`<div class="release-row"><span>${e(c.email)}</span><button class="text-btn small-link" data-action="revoke-collaborator" data-email="${e(c.email)}">REVOKE</button></div>`).join(''):'<p class="micro">No collaborators yet.</p>'}</div>`:''}${owner||releases.length?`<div class="releases"><div class="section-head"><h3>RELEASES</h3>${owner?'<button class="text-btn" data-action="release">+ RELEASE</button>':''}</div>${releases.map(r=>`<div class="release-row"><span>v${e(r.version)} · ${shortDate(r.created_at)}</span>${s.visibility==='public'&&member?`<button class="text-btn" data-action="fork" data-release="${e(r.id)}">FORK ↗</button>`:''}</div>`).join('')}</div>`:''}</aside>`:''}</div>`,'space')
 }
 function newPage(){
  const {member}=db.me()
@@ -167,6 +168,27 @@ root.addEventListener('click',async ev=>{
   try{await db.disconnectSpace(target.dataset.id);toast('Connection removed.');render()}catch(error){toast(error.message)}
   return
  }
+ if(action==='import-space'){
+  modalForm('Import Space',`<p class="micro">BASE SPACE JSON / V1 · IMPORTS AS A NEW PRIVATE SPACE</p><div class="field"><label for="base-import-file">SPACE JSON FILE</label><input id="base-import-file" name="file" type="file" accept=".json,application/json" required></div><p class="micro">Text, links and external images only. Native uploaded files require a future archive format.</p>`,'IMPORT')
+  return
+ }
+ if(action==='export-space'){
+  if(!id)return
+  target.disabled=true
+  try{
+   const json=await db.exportPortableSpace(id)
+   const filename='base-'+(JSON.parse(json).space.title.toLowerCase().replace(/[^a-z0-9_-]+/g,'-').slice(0,55)||'space')+'.base.json'
+   const objectUrl=URL.createObjectURL(new Blob([json],{type:'application/json;charset=utf-8'}))
+   try{
+    const link=document.createElement('a')
+    link.href=objectUrl;link.download=filename
+    document.body.append(link);link.click();link.remove()
+   }finally{setTimeout(()=>URL.revokeObjectURL(objectUrl),1000)}
+   toast('Space JSON exported.')
+  }catch(error){toast(error.message)}
+  finally{target.disabled=false}
+  return
+ }
  if(action==='copy-link'){try{await navigator.clipboard.writeText(location.href);toast('Space link copied')}catch{toast('Select and copy the address from your browser.')}return}
  if(action==='revoke-collaborator'){
   if(!id)return
@@ -210,6 +232,17 @@ root.addEventListener('input',ev=>{
 })
 document.addEventListener('submit',async ev=>{const form=ev.target.closest('[data-form]');if(!form)return;ev.preventDefault();const kind=form.dataset.form;const id=currentId();let done=null;
  if(kind==='new'){done=await perform(()=>db.createSpace({title:value(form,'title'),summary:value(form,'summary'),visibility:value(form,'visibility')}),form);if(done)go('space/'+done.id)}
+ if(kind==='import-space'){
+  done=await perform(async()=>{
+   const file=form.elements.namedItem('file')?.files?.[0]
+   if(!file)throw new Error('Select a Base Space JSON file.')
+   if(file.size>MAX_PORTABLE_BYTES)throw new Error('The Space file exceeds the 1.5 MB import limit.')
+   const contents=await file.text()
+   return db.importPortableSpace(contents)
+  },form)
+  if(done){go('space/'+done);toast('Space imported as a private copy.')}
+ }
+
  if(kind==='add-material'){const type=value(form,'type');const url=value(form,'url');if(['link','image'].includes(type)&&!url){const status=form.querySelector('[data-form-status]');status.textContent='Enter a URL.';status.classList.add('error');return}if(['note','component','procedure'].includes(type)&&!value(form,'body')){const status=form.querySelector('[data-form-status]');status.textContent='Enter text.';status.classList.add('error');return}done=await perform(()=>db.addMaterial(id,{type,title:value(form,'title'),url:['note','component','procedure'].includes(type)?null:url,body:value(form,'body')||null}),form);if(done){toast('Material added');render()}}
  if(kind==='connect-space'){
    done=await perform(()=>db.connectSpace(id,value(form,'target_space'),value(form,'note')),form)
