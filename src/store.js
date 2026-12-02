@@ -1,5 +1,6 @@
 import { config } from './config.js'
 import {prepareMedia} from './media.js'
+import {serializePortableSpace,parsePortableSpace} from './portable.js'
 
 const browserPreview = typeof location !== 'undefined' && new URLSearchParams(location.search).get('preview') === '1'
 const live = Boolean(config.supabaseUrl && config.supabaseAnonKey) && !browserPreview && !(typeof process !== 'undefined' && process.env.BASE_PREVIEW_TEST === '1')
@@ -323,6 +324,41 @@ export async function getSpace(spaceId){
 async function isCollaborator(spaceId){const rows=await rest('space_collaborators',`select=user_id&space_id=eq.${encodeURIComponent(spaceId)}&user_id=eq.${encodeURIComponent(user.id)}&limit=1`);return !!rows.length}
 export async function createSpace(values){ensureMember();if(!live){const d=readDemo();const s={id:id(),owner_id:d.user.id,author_name:d.user.name,...values,cover_url:values.cover_url||null,updated_at:now(),parent_release_id:null};d.spaces.unshift(s);saveDemo();return s}
  const rows=await rest('spaces','select=*',{method:'POST',prefer:'return=representation',body:{owner_id:user.id,author_name:user.user_metadata?.name||user.email.split('@')[0],...values}});return rows[0]}
+// Portable Space v1 exports only independently usable JSON materials. Native
+// uploaded images/PDFs fail explicitly: we never silently drop their contents.
+export async function exportPortableSpace(spaceId){
+ const space=await getSpace(spaceId)
+ if(!space)throw new Error('Space is unavailable.')
+ return serializePortableSpace(space)
+}
+// A complete transaction on the server; a new, private, caller-owned Space.
+// Preview mode mirrors this behavior without touching Supabase.
+export async function importPortableSpace(contents){
+ ensureMember()
+ const doc=parsePortableSpace(contents)
+ if(!live){
+  const d=readDemo()
+  const newId=id()
+  const space={id:newId,owner_id:d.user.id,author_name:d.user.name,
+   title:doc.space.title,summary:doc.space.summary,cover_url:doc.space.cover_url,
+   visibility:'private',updated_at:now(),parent_release_id:null}
+  const materials=doc.materials.map((m,i)=>({
+   ...m,id:id(),space_id:newId,position:i+1,created_at:now()
+  }))
+  d.spaces.unshift(space)
+  d.materials.push(...materials)
+  try{saveDemo()}catch(error){
+   d.spaces=d.spaces.filter(s=>s.id!==newId)
+   d.materials=d.materials.filter(m=>m.space_id!==newId)
+   throw new Error('Could not save the imported Space in this browser.')
+  }
+  return newId
+ }
+ const imported=await rpc('base_import_space',{p_document:doc})
+ if(typeof imported!=='string'||! /^[0-9a-f-]{36}$/.test(imported))
+  throw new Error('The import did not return a valid Space identifier.')
+ return imported
+}
 export async function updateSpace(spaceId,values){ensureMember();if(!live){const d=readDemo();const s=d.spaces.find(x=>x.id===spaceId);Object.assign(s,values,{updated_at:now()});saveDemo();return s}
  const rows=await rest('spaces',`id=eq.${encodeURIComponent(spaceId)}&select=*`,{method:'PATCH',prefer:'return=representation',body:values});if(!rows?.length)throw new Error('Space not editable');return rows[0]}
 export async function addMaterial(spaceId,values){ensureMember();if(!live){const d=readDemo();const m={...values,space_id:spaceId,id:id(),position:d.materials.filter(x=>x.space_id===spaceId).length+1,created_at:now()};d.materials.push(m);saveDemo();return m}
