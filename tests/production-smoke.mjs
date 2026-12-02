@@ -3,10 +3,20 @@ import assert from 'node:assert/strict'
 // Read-only monitoring: no real addresses, registrations, or privileged keys.
 const site='https://parc-labs.github.io/Base/'
 const edge='https://niotfttsjntivmpizrnc.supabase.co/functions/v1/base-public-form'
-async function get(url){
- const response=await fetch(url,{signal:AbortSignal.timeout(15_000),headers:{'cache-control':'no-cache'}})
- assert.equal(response.status,200,url+' returned HTTP '+response.status)
- return response.text()
+async function get(url,{retries=0}={}){
+ let status
+ for(let attempt=0;attempt<=retries;attempt++){
+  // Pages may briefly serve a cached 404 immediately after a new deployment.
+  const suffix=attempt?(url.includes('?')?'&':'?')+'check='+Date.now():''
+  const response=await fetch(url+suffix,{
+   signal:AbortSignal.timeout(15_000),
+   cache:'no-store',headers:{'cache-control':'no-cache'}
+  })
+  status=response.status
+  if(response.ok)return response.text()
+  if(attempt<retries)await new Promise(resolve=>setTimeout(resolve,1500))
+ }
+ assert.equal(status,200,url+' returned HTTP '+status)
 }
 const html=await get(site)
 assert.match(html,/<div id="app"/,'Base HTML entrypoint missing')
@@ -22,7 +32,7 @@ assert.equal(response.headers.get('access-control-allow-origin'),'https://parc-l
 console.log('Base site, deployed client and public Edge validation are healthy.')
 
 
-const manifest=JSON.parse(await get(site+'protocol/manifest.json'))
+const manifest=JSON.parse(await get(site+'protocol/manifest.json',{retries:5}))
 assert.equal(manifest.format,'org.base.space')
 assert.equal(manifest.version,1)
 assert.equal(manifest.capabilities.public_read,true)
