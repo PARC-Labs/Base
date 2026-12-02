@@ -13,5 +13,7 @@
     "independent_identity": false,
     "federation": false,
     "native_media_transfer": false
-  }
+  },
+  "specification_license": "All rights reserved; independent reuse licence not yet granted",
+  "brand_rights": "Base name and branding not licensed for third-party use"
 }
