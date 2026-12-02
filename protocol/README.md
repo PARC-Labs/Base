@@ -45,3 +45,16 @@ Connections between Spaces, release history, operation logs and encrypted privat
 The format is intended for interoperability and data portability. It does not require a payment service, a blockchain, a DAO, or a common central authority. The official hosted Base service retains its own membership, curation, storage, permission and pricing policies.
 
 Publishing this format **does not make Base a decentralized protocol yet**. Independent identity, authenticated event exchange, synchronization, migration of private media, discovery and federation require separate specifications and interoperable implementations. The format is a first concrete step, not a claim those systems already exist.
+
+
+## Independent read-only discovery (official Base instance)
+
+The hosted Base instance publishes a [machine-readable capability manifest](./manifest.json). A public Space can be read using:
+
+```text
+GET https://niotfttsjntivmpizrnc.supabase.co/functions/v1/base-public-space?id={space_id}
+```
+
+The HTTP response is a Space Interchange v1 JSON document with permissive read-only CORS. No account, bearer token or Base UI is required. The endpoint queries the Base database under the **anonymous** PostgREST role and explicitly filters for `visibility=public`; unknown and private Spaces both return 404. Public Spaces containing native uploaded files return a descriptive HTTP 409 until a portable asset format exists. The endpoint does not publish private metadata or object-storage URLs.
+
+The endpoint is Base's *current hosted adapter*, not a universal network address. Third-party implementations may host the same format at other URLs. Public read access alone does not constitute decentralized identity, federation, independent replication or a universal network protocol.

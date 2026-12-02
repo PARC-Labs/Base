@@ -326,6 +326,13 @@ export async function createSpace(values){ensureMember();if(!live){const d=readD
  const rows=await rest('spaces','select=*',{method:'POST',prefer:'return=representation',body:{owner_id:user.id,author_name:user.user_metadata?.name||user.email.split('@')[0],...values}});return rows[0]}
 // Portable Space v1 exports only independently usable JSON materials. Native
 // uploaded images/PDFs fail explicitly: we never silently drop their contents.
+// Public interchange URL can be read by independent clients without the UI.
+// The Edge endpoint uses anonymous PostgREST RLS and exposes only public Spaces.
+export function publicSpaceDocumentUrl(spaceId){
+ if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(spaceId||'')))
+  return null
+ return config.supabaseUrl.replace(/\/$/,'')+'/functions/v1/base-public-space?id='+encodeURIComponent(spaceId)
+}
 export async function exportPortableSpace(spaceId){
  const space=await getSpace(spaceId)
  if(!space)throw new Error('Space is unavailable.')
