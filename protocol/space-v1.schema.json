@@ -1,0 +1,164 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://parc-labs.github.io/Base/protocol/space-v1.schema.json",
+  "title": "Base Space Interchange v1",
+  "description": "Portable notes, external references and Space metadata. This v1 format does not transport native file bytes, access rights or complete network links.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "version",
+    "space",
+    "materials"
+  ],
+  "properties": {
+    "format": {
+      "const": "org.base.space"
+    },
+    "version": {
+      "const": 1
+    },
+    "exported_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "origin": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "instance",
+        "space_id"
+      ],
+      "properties": {
+        "instance": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://"
+        },
+        "space_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
+    "space": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "summary",
+        "cover_url"
+      ],
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "cover_url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uri",
+          "pattern": "^https://"
+        }
+      }
+    },
+    "materials": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "$ref": "#/$defs/material"
+      }
+    }
+  },
+  "$defs": {
+    "material": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "title",
+        "url",
+        "body"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "note",
+            "link",
+            "image",
+            "component",
+            "procedure"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^https://",
+          "maxLength": 2048
+        },
+        "body": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 10000
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "note",
+                "component",
+                "procedure"
+              ]
+            },
+            "url": {
+              "type": "null"
+            },
+            "body": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "link",
+                "image"
+              ]
+            },
+            "url": {
+              "type": "string",
+              "pattern": "^https://"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

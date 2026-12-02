@@ -15,6 +15,7 @@
 - Immutable releases and private forks of publicly released Spaces, with server-enforced lineage; append-only activity records referencing a released version.
 - RLS-backed access, owner checks and server-validated release/fork operations.
 - Fully interactive **single-browser preview mode** without a backend.
+- Experimental Space Interchange v1: versioned JSON export, validation, and **atomic private import** of text and external references. See [protocol/README.md](protocol/README.md) and [the JSON schema](protocol/space-v1.schema.json). Native uploaded files are explicitly not exported by this format; complete data migration/federation is not yet supported.
 
 **Not in v1:** paid image transformation services, full-text indexing, payment collection, automated admissions, notification delivery, member directory, automatic merge, executable protocols, agent orchestration or robotic operations. The Operate view records human activities; it does not execute procedures. These are deliberately not claimed as operational.
 
