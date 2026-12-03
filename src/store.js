@@ -370,6 +370,58 @@ export async function updateSpace(spaceId,values){ensureMember();if(!live){const
  const rows=await rest('spaces',`id=eq.${encodeURIComponent(spaceId)}&select=*`,{method:'PATCH',prefer:'return=representation',body:values});if(!rows?.length)throw new Error('Space not editable');return rows[0]}
 export async function addMaterial(spaceId,values){ensureMember();if(!live){const d=readDemo();const m={...values,space_id:spaceId,id:id(),position:d.materials.filter(x=>x.space_id===spaceId).length+1,created_at:now()};d.materials.push(m);saveDemo();return m}
  const rows=await rest('materials','select=*',{method:'POST',prefer:'return=representation',body:{space_id:spaceId,...values}});return rows[0]}
+// Only mutable content fields are accepted. Space, authorship, type, media
+// ownership and position remain immutable in this operation. RLS makes the
+// permission decision again for the actual UPDATE, including collaborators.
+export async function updateMaterial(spaceId,materialId,values){
+ ensureMember()
+ if(!values||typeof values!=='object'||Array.isArray(values)
+  ||Object.keys(values).some(k=>!['title','url','body'].includes(k)))
+  throw new Error('Only material title, source URL and text can be edited.')
+ const source=live
+  ?(await rest('materials',
+    `select=id,space_id,type,title,url,body,storage_path&id=eq.${encodeURIComponent(materialId)}&space_id=eq.${encodeURIComponent(spaceId)}&limit=1`))[0]
+  :readDemo().materials.find(m=>m.id===materialId&&m.space_id===spaceId)
+ if(!source)throw new Error('Material not found or access denied.')
+ const title=String(values.title??'').trim()
+ const body=String(values.body??'').trim()
+ const url=String(values.url??'').trim()
+ if(!title||title.length>180)throw new Error('Material title must be 1–180 characters.')
+ if(body.length>10000)throw new Error('Material text must be 10,000 characters or fewer.')
+ const isNative=Boolean(source.storage_path)||source.type==='file'
+ const isText=['note','component','procedure'].includes(source.type)
+ if(isNative){
+  if(url)throw new Error('Uploaded media cannot be replaced by a URL.')
+ }else if(isText){
+  if(!body)throw new Error('A note or procedure must contain text.')
+  if(url)throw new Error('Text materials cannot have a source URL.')
+ }else if(['link','image'].includes(source.type)){
+  if(!url)throw new Error('This material requires a source URL.')
+  // Existing preview samples have relative image paths. They may retain
+  // their original URL; all *new* external URLs must use HTTPS.
+  if(!( !live&&url===source.url&&url.startsWith('assets/') )){
+   let parsed
+   try{parsed=new URL(url)}catch{throw new Error('Enter a valid HTTPS URL.')}
+   if(parsed.protocol!=='https:'||parsed.username||parsed.password
+    ||/[\\s]/.test(url)||url.length>2048)
+    throw new Error('Source URLs must use HTTPS without credentials.')
+  }
+ }else throw new Error('Unsupported material type.')
+ const patch={title,body:body||null,...(!isNative?{url:isText?null:url}:{})}
+ if(!live){
+  const d=readDemo()
+  Object.assign(source,patch)
+  const parent=d.spaces.find(s=>s.id===spaceId)
+  if(parent)parent.updated_at=now()
+  saveDemo()
+  return source
+ }
+ const rows=await rest('materials',
+  `id=eq.${encodeURIComponent(materialId)}&space_id=eq.${encodeURIComponent(spaceId)}&select=id,space_id,type,title,url,body,storage_path`,
+  {method:'PATCH',prefer:'return=representation',body:patch})
+ if(rows.length!==1)throw new Error('Material not editable. It may have been removed or access revoked.')
+ return rows[0]
+}
 async function uploadObject(path,blob,mime){
  if(!session?.access_token)throw new Error('Sign in to upload files.')
  if(session.refresh_token&&session.expires_at<=Math.floor(Date.now()/1000)+60&&!await refresh())throw new Error('Could not refresh your session. Try again.')
