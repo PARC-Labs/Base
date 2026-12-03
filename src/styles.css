@@ -180,3 +180,12 @@ h1,h2,h3,p,figure{margin:0}.frame{display:grid;grid-template-rows:auto minmax(0,
 .example-end .text-btn{display:inline-block;margin-top:28px}
 .collection-page .minimal-empty a{text-decoration:underline;text-underline-offset:.2em}
 @media(max-width:767px){.intro-page,.example-page{padding-top:clamp(96px,17vh,160px)}.intro-page h1{font-size:clamp(34px,9vw,58px)}.example-page .space-hero{padding-top:55px}.example-page .materials{padding-top:30px}}
+
+/* A working Space should be usable on first entry, without onboarding chrome. */
+.space-start{grid-column:1/-1;max-width:540px;padding:34px 0 45px;border-top:1px solid var(--rule)}
+.space-start p{font-size:var(--text);line-height:1.5;max-width:46ch}
+.space-start-actions{display:flex;gap:16px 27px;flex-wrap:wrap;align-items:baseline;margin-top:32px}
+.space-start>.text-btn{display:inline-block;margin-top:24px}
+.material-controls{display:flex;flex-wrap:wrap;align-items:baseline;gap:15px 25px;margin-top:20px}
+.material-copy .material-controls .text-btn,.doc-item .material-controls .text-btn,.system-entry .material-controls .text-btn{display:inline-flex;margin:0;font-size:var(--text-xs)}
+@media(max-width:480px){.space-start{padding:28px 0 40px}.space-start-actions{gap:15px 24px}}
