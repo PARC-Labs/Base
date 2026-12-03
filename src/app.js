@@ -84,8 +84,9 @@ function materialHtml(m,mode,edit=false){
  const missing=file&&!url?'<p class="micro">FILE UNAVAILABLE</p>':''
  const editAction=edit?`<button class="text-btn small-link" data-action="edit-material" data-id="${e(m.id)}">EDIT</button>`:''
  const remove=edit?`<button class="text-btn small-link" data-action="remove-material" data-id="${e(m.id)}">REMOVE</button>`:''
- if(mode==='doc')return `<article class="doc-item"${searchAttr}>${image?`<img src="${e(url)}" loading="lazy" alt="${e(m.title||'Image')}">`:''}<h3>${e(m.title||'Untitled')}</h3>${body}${link}${missing}${editAction}${remove}</article>`
- return `<article class="material"${searchAttr}>${image?`<img src="${e(url)}" loading="lazy" alt="${e(m.title||'Image')}">`:''}<div class="material-copy"><h3>${e(m.title||'Untitled')}</h3>${body}${link}${missing}${editAction}${remove}</div></article>`
+ const controls=edit?`<div class="material-controls">${editAction}${remove}</div>`:''
+ if(mode==='doc')return `<article class="doc-item"${searchAttr}>${image?`<img src="${e(url)}" loading="lazy" alt="${e(m.title||'Image')}">`:''}<h3>${e(m.title||'Untitled')}</h3>${body}${link}${missing}${controls}</article>`
+ return `<article class="material"${searchAttr}>${image?`<img src="${e(url)}" loading="lazy" alt="${e(m.title||'Image')}">`:''}<div class="material-copy"><h3>${e(m.title||'Untitled')}</h3>${body}${link}${missing}${controls}</div></article>`
 }
 function connectedSpacesHtml(links,editable){
  const outgoing=links.outgoing||[],incoming=links.incoming||[]
@@ -96,7 +97,7 @@ function connectedSpacesHtml(links,editable){
 function buildView(space,editable){
  return `<div class="system-view">${[['COMPONENTS','component'],['PROCEDURES','procedure']].map(([label,kind])=>{
   const items=space.materials.filter(m=>m.type===kind)
-  return `<section class="system-group"><div class="section-head"><h3>${label}</h3>${editable?`<button class="text-btn" data-action="add-${kind}">+ ADD</button>`:''}</div>${items.map(m=>`<article class="system-entry"><h4>${e(m.title)}</h4><p>${e(m.body||'')}</p>${editable?`<button class="text-btn small-link" data-action="edit-material" data-id="${e(m.id)}">EDIT</button><button class="text-btn small-link" data-action="remove-material" data-id="${e(m.id)}">REMOVE</button>`:''}</article>`).join('')}</section>`
+  return `<section class="system-group"><div class="section-head"><h3>${label}</h3>${editable?`<button class="text-btn" data-action="add-${kind}">+ ADD</button>`:''}</div>${items.map(m=>`<article class="system-entry"><h4>${e(m.title)}</h4><p>${e(m.body||'')}</p>${editable?`<div class="material-controls"><button class="text-btn small-link" data-action="edit-material" data-id="${e(m.id)}">EDIT</button><button class="text-btn small-link" data-action="remove-material" data-id="${e(m.id)}">REMOVE</button></div>`:''}</article>`).join('')}</section>`
  }).join('')}</div>`
 }
 function operationView(logs,releases,editable){
