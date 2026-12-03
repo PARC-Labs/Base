@@ -403,7 +403,7 @@ export async function updateMaterial(spaceId,materialId,values){
    let parsed
    try{parsed=new URL(url)}catch{throw new Error('Enter a valid HTTPS URL.')}
    if(parsed.protocol!=='https:'||parsed.username||parsed.password
-    ||/[\\s]/.test(url)||url.length>2048)
+    ||url.split('').some(c=>c.charCodeAt(0)<=32)||url.length>2048)
     throw new Error('Source URLs must use HTTPS without credentials.')
   }
  }else throw new Error('Unsupported material type.')
