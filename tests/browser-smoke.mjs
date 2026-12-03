@@ -99,8 +99,10 @@ try{
  })()`)
  await cdp.until(`location.hash.startsWith('#space/') && document.querySelector('.space-title')?.textContent==='Chromium integration study'`,'created Space')
  console.log('PASS: create a Space')
+ await cdp.until(`document.querySelector('[data-kind="note"]')?.textContent?.includes('NOTE')`,'empty Space first-use actions')
+ console.log('PASS: empty Space offers immediate note, link and upload actions')
 
- await cdp.eval(`document.querySelector('[data-action="add-material"]').click()`)
+ await cdp.eval(`document.querySelector('[data-kind="note"]').click()`)
  await cdp.until(`!!document.querySelector('form[data-form="add-material"]')`,'new material modal')
  await cdp.eval(`(()=>{
   const form=document.querySelector('form[data-form="add-material"]')
@@ -111,6 +113,18 @@ try{
  })()`)
  await cdp.until(`document.querySelector('.material h3')?.textContent==='Browser-tested observation'`,'created material')
  console.log('PASS: add and display note')
+
+ await cdp.eval(`document.querySelector('.material [data-action="edit-material"]').click()`)
+ await cdp.until(`!!document.querySelector('form[data-form="edit-material"]')`,'Edit material dialog')
+ await cdp.eval(`(()=>{
+  const form=document.querySelector('form[data-form="edit-material"]')
+  if(form.elements.namedItem('title').value!=='Browser-tested observation')throw Error('Missing original title')
+  if(form.elements.namedItem('body').value!=='Observation stored in the local preview.')throw Error('Missing original text')
+  form.elements.namedItem('body').value='Observation edited and persisted without a replacement object.'
+  form.requestSubmit()
+ })()`)
+ await cdp.until(`document.querySelector('.material p')?.textContent?.includes('edited and persisted')`,'edited note')
+ console.log('PASS: edit note in place and persist body text')
 
  await cdp.eval(`document.querySelector('[data-action="connect-space"]').click()`)
  await cdp.until(`!!document.querySelector('form[data-form="connect-space"]')`,'connected Space modal')
