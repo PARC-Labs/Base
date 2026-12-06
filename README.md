@@ -8,6 +8,7 @@
 - Public opt-in early-access registration, tracked in a separate write-only Supabase table without creating accounts; privacy request route for withdrawal/access/correction.
 - Responsive, editorial-style interfaces for visual Grid, reading Document, structural Build and activity Operate views.
 - Private/public Spaces, native image and PDF uploads, image URLs, links, notes, editable metadata and optional components and procedures.
+- Accessible manual material ordering in Grid and Document using **Up / Down** controls. The server swaps neighboring positions atomically under member and collaborator authorization; released versions remain immutable.
 - Connected Spaces: one-way links with automatically visible backlinks, original ownership preserved and privacy checked at both ends; in-Space material search in Grid and Document.
 - Free-tier private Supabase Storage bucket with Space-scoped file permissions, signed temporary viewing links and browser-local WebP compression.
 - Email-link sign-in: visitors can create a verified identity, but **only addresses preapproved by the institution receive active membership**. Others cannot access private Spaces.

@@ -72,7 +72,7 @@ async function mine(){
  const spaces=await db.listSpaces('mine')
  return shell(`<section class="collection-page"><div class="collection-head"><h1>MY SPACES</h1><div class="form-actions"><button class="text-btn" data-action="import-space">IMPORT SPACE ↑</button><a href="#new" class="text-btn">+ NEW SPACE</a></div></div>${spaces.length?displaySpaces(spaces):'<div class="space-start"><p>No Spaces yet. Create a private Space for the project you are working on.</p><a class="text-btn" href="#new">+ NEW SPACE</a></div>'}</section>`,'mine')
 }
-function materialHtml(m,mode,edit=false){
+function materialHtml(m,mode,edit=false,index=0,total=0){
  const searchText=[m.title,m.body,m.type,m.url].filter(Boolean).join(' ').toLowerCase()
  const hidden=appState.materialSearch&&!searchText.includes(appState.materialSearch)?' hidden':''
  const searchAttr=` data-material-search="${e(searchText)}"${hidden}`
@@ -84,7 +84,9 @@ function materialHtml(m,mode,edit=false){
  const missing=file&&!url?'<p class="micro">FILE UNAVAILABLE</p>':''
  const editAction=edit?`<button class="text-btn small-link" data-action="edit-material" data-id="${e(m.id)}">EDIT</button>`:''
  const remove=edit?`<button class="text-btn small-link" data-action="remove-material" data-id="${e(m.id)}">REMOVE</button>`:''
- const controls=edit?`<div class="material-controls">${editAction}${remove}</div>`:''
+ const canMove=edit&&total>1&&!appState.materialSearch
+ const moveControls=canMove?`<span class="material-move-controls"><button class="text-btn small-link" data-action="move-material" data-id="${e(m.id)}" data-direction="up" aria-label="Move ${e(m.title)} up" ${index===0?'disabled':''}>UP ↑</button><button class="text-btn small-link" data-action="move-material" data-id="${e(m.id)}" data-direction="down" aria-label="Move ${e(m.title)} down" ${index===total-1?'disabled':''}>DOWN ↓</button></span>`:''
+ const controls=edit?`<div class="material-controls">${moveControls}${editAction}${remove}</div>`:''
  if(mode==='doc')return `<article class="doc-item"${searchAttr}>${image?`<img src="${e(url)}" loading="lazy" alt="${e(m.title||'Image')}">`:''}<h3>${e(m.title||'Untitled')}</h3>${body}${link}${missing}${controls}</article>`
  return `<article class="material"${searchAttr}>${image?`<img src="${e(url)}" loading="lazy" alt="${e(m.title||'Image')}">`:''}<div class="material-copy"><h3>${e(m.title||'Untitled')}</h3>${body}${link}${missing}${controls}</div></article>`
 }
@@ -112,7 +114,7 @@ async function spacePage(spaceId){
  const [connections,releases,collaborators]=await Promise.all([db.listSpaceConnections(s.id),db.listReleases(s.id),owner?db.listCollaborators(s.id):[]])
  const logs=appState.view==='operate'?await db.listOperationLogs(s.id):[]
  const matching=s.materials.filter(m=>[m.title,m.body,m.type,m.url].filter(Boolean).join(' ').toLowerCase().includes(appState.materialSearch))
- const materialView=`<div class="material-searchbar" ${s.materials.length>6?'':'hidden'}><label for="material-search" class="visually-hidden">Search materials</label><input id="material-search" type="search" placeholder="SEARCH MATERIAL" value="${e(appState.materialSearch)}" aria-label="Search material in this Space"><span class="micro" id="material-search-count">${matching.length} / ${s.materials.length}</span></div><div class="${appState.view==='grid'?'materials':'document-view'}" ${editable?'data-media-dropzone="true"':''}>${s.materials.length?s.materials.map(m=>materialHtml(m,appState.view,editable)).join(''):editable?'<div class="space-start"><p>Start with a note, source or file from your project.</p><div class="space-start-actions"><button class="text-btn" data-action="add-material" data-kind="note">+ NOTE</button><button class="text-btn" data-action="add-material" data-kind="link">+ LINK</button><button class="text-btn" data-action="upload-media">+ UPLOAD</button></div></div>':'<p class="micro">No materials in this Space yet.</p>'}</div><p class="micro material-no-results" id="material-no-results" ${!appState.materialSearch||matching.length?'hidden':''}>No matching material.</p>`
+ const materialView=`<div class="material-searchbar" ${s.materials.length>6?'':'hidden'}><label for="material-search" class="visually-hidden">Search materials</label><input id="material-search" type="search" placeholder="SEARCH MATERIAL" value="${e(appState.materialSearch)}" aria-label="Search material in this Space"><span class="micro" id="material-search-count">${matching.length} / ${s.materials.length}</span></div><div class="${appState.view==='grid'?'materials':'document-view'}" ${editable?'data-media-dropzone="true"':''}>${s.materials.length?s.materials.map((m,i)=>materialHtml(m,appState.view,editable,i,s.materials.length)).join(''):editable?'<div class="space-start"><p>Start with a note, source or file from your project.</p><div class="space-start-actions"><button class="text-btn" data-action="add-material" data-kind="note">+ NOTE</button><button class="text-btn" data-action="add-material" data-kind="link">+ LINK</button><button class="text-btn" data-action="upload-media">+ UPLOAD</button></div></div>':'<p class="micro">No materials in this Space yet.</p>'}</div><p class="micro material-no-results" id="material-no-results" ${!appState.materialSearch||matching.length?'hidden':''}>No matching material.</p>`
  const body=appState.view==='build'?buildView(s,editable):appState.view==='operate'?operationView(logs,releases,editable):materialView
  const hasSide=owner||releases.length>0
  const publicJsonUrl=db.isLive&&s.visibility==='public'&&!s.materials.some(m=>m.storage_path)?db.publicSpaceDocumentUrl(s.id):null
@@ -201,6 +203,15 @@ root.addEventListener('click',async ev=>{
   return
  }
  if(!id)return;
+ if(action==='move-material'){
+  target.disabled=true
+  try{
+   const changed=await db.moveMaterial(id,target.dataset.id,target.dataset.direction)
+   if(changed){await render();toast('Material order updated.')}
+  }catch(error){toast(error.message)}
+  finally{target.disabled=false}
+  return
+ }
  if(action==='upload-media'){
   modalForm('Upload media',`<div class="field"><label for="base-media-file">Image or PDF</label><input id="base-media-file" name="file" type="file" accept="image/jpeg,image/png,image/webp,application/pdf,.pdf" required></div><p class="micro">JPG / PNG / WEBP / PDF · 5 MB MAX</p>${field('Title (optional)','title','','maxlength="180"')}<div class="field"><label for="media-notes">CAPTION (OPTIONAL)</label><textarea id="media-notes" name="body" maxlength="10000"></textarea></div>`,'UPLOAD');return
  }
@@ -236,6 +247,7 @@ root.addEventListener('input',ev=>{
   const cards=[...root.querySelectorAll('[data-material-search]')]
   let matching=0
   cards.forEach(card=>{card.hidden=!card.dataset.materialSearch.includes(query);if(!card.hidden)matching++})
+  root.querySelectorAll('[data-action="move-material"]').forEach(button=>{button.hidden=!!query})
   const counter=root.querySelector('#material-search-count')
   if(counter)counter.textContent=matching+' / '+cards.length
   const empty=root.querySelector('#material-no-results')

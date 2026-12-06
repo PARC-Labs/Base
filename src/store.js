@@ -422,6 +422,40 @@ export async function updateMaterial(spaceId,materialId,values){
  if(rows.length!==1)throw new Error('Material not editable. It may have been removed or access revoked.')
  return rows[0]
 }
+// Reorder against the full Space, not a filtered material search.
+ // The server performs the swap atomically and verifies current membership
+ // and Space edit rights; preview mode mirrors the same operation locally.
+export async function moveMaterial(spaceId,materialId,direction){
+ ensureMember()
+ if(direction!=='up'&&direction!=='down')throw new Error('Choose up or down.')
+ if(!live){
+  const d=readDemo()
+  if(!d.spaces.some(s=>s.id===spaceId))throw new Error('Space unavailable.')
+  const items=d.materials.filter(m=>m.space_id===spaceId)
+   .sort((a,b)=>a.position-b.position||a.id.localeCompare(b.id))
+  const index=items.findIndex(m=>m.id===materialId)
+  if(index<0)throw new Error('Material unavailable in this Space.')
+  const adjacent=index+(direction==='up'?-1:1)
+  if(adjacent<0||adjacent>=items.length)return false
+  const before=items.map(m=>[m,m.position])
+  const parent=d.spaces.find(s=>s.id===spaceId)
+  const previousUpdated=parent.updated_at
+  ;[items[index],items[adjacent]]=[items[adjacent],items[index]]
+  items.forEach((m,i)=>{m.position=i+1})
+  parent.updated_at=now()
+  try{saveDemo()}catch{
+   before.forEach(([m,position])=>{m.position=position})
+   parent.updated_at=previousUpdated
+   throw new Error('Could not save the updated order in this browser.')
+  }
+  return true
+ }
+ const result=await rpc('base_move_material',{
+  target_space_id:spaceId,target_material_id:materialId,move_direction:direction
+ })
+ if(typeof result!=='boolean')throw new Error('Could not verify material order.')
+ return result
+}
 async function uploadObject(path,blob,mime){
  if(!session?.access_token)throw new Error('Sign in to upload files.')
  if(session.refresh_token&&session.expires_at<=Math.floor(Date.now()/1000)+60&&!await refresh())throw new Error('Could not refresh your session. Try again.')
@@ -469,7 +503,7 @@ export async function addUploadedMaterial(spaceId,file,values={}){
 }
 export async function removeMaterial(materialId){ensureMember();if(!live){const d=readDemo();d.materials=d.materials.filter(m=>m.id!==materialId);saveDemo();return}const deleted=await rest('materials',`id=eq.${encodeURIComponent(materialId)}&select=id`,{method:'DELETE',prefer:'return=representation'});if(!deleted?.length)throw new Error('Material no longer exists or you cannot remove it.')}
 export async function listReleases(spaceId){if(!live)return readDemo().releases.filter(x=>x.space_id===spaceId).sort((a,b)=>b.version-a.version);return rest('releases',`select=id,space_id,version,created_at&space_id=eq.${encodeURIComponent(spaceId)}&order=version.desc`)}
-export async function releaseSpace(spaceId){ensureMember();if(!live){const d=readDemo();const s=d.spaces.find(x=>x.id===spaceId);if(!s)throw new Error('Unknown Space');const previous=d.releases.filter(x=>x.space_id===spaceId);const release={id:id(),space_id:spaceId,version:previous.length+1,created_at:now(),snapshot:{title:s.title,summary:s.summary,cover_url:s.cover_url,author_name:s.author_name,materials:d.materials.filter(m=>m.space_id===spaceId).map(m=>({type:m.type,title:m.title,url:m.url,body:m.body}))}};d.releases.push(release);saveDemo();return release}
+export async function releaseSpace(spaceId){ensureMember();if(!live){const d=readDemo();const s=d.spaces.find(x=>x.id===spaceId);if(!s)throw new Error('Unknown Space');const previous=d.releases.filter(x=>x.space_id===spaceId);const release={id:id(),space_id:spaceId,version:previous.length+1,created_at:now(),snapshot:{title:s.title,summary:s.summary,cover_url:s.cover_url,author_name:s.author_name,materials:d.materials.filter(m=>m.space_id===spaceId).sort((a,b)=>a.position-b.position||a.id.localeCompare(b.id)).map(m=>({type:m.type,title:m.title,url:m.url,body:m.body}))}};d.releases.push(release);saveDemo();return release}
  return rpc('release_space',{target_space_id:spaceId})}
 export async function forkRelease(releaseId){ensureMember();if(!live){const d=readDemo();const r=d.releases.find(x=>x.id===releaseId);if(!r)throw new Error('Release not found');const src=d.spaces.find(x=>x.id===r.space_id);if(src?.visibility!=='public')throw new Error('Only public releases can be forked');const s={id:id(),owner_id:d.user.id,author_name:d.user.name,title:r.snapshot.title+' — fork',summary:r.snapshot.summary,cover_url:r.snapshot.cover_url,visibility:'private',parent_release_id:releaseId,updated_at:now()};d.spaces.unshift(s);r.snapshot.materials.forEach((m,i)=>d.materials.push({id:id(),space_id:s.id,...m,position:i+1,created_at:now()}));saveDemo();return s.id}
  return rpc('fork_release',{target_release_id:releaseId})}
