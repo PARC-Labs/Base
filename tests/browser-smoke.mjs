@@ -222,7 +222,7 @@ try{
  })()`)
  await cdp.until(`location.hash.startsWith('#space/')&&
    location.hash!==window.__baseArchiveSource&&
-   document.querySelector('.material h3')?.textContent==='Second observation'`,'ZIP restored independent Space')
+   document.querySelector('.doc-item h3, .material h3')?.textContent==='Second observation'`,'ZIP restored independent Space')
  assert.match(await cdp.eval('document.body.textContent'),/PRIVATE/)
  console.log('PASS: ZIP backup restored as a new private Space through browser form')
 
