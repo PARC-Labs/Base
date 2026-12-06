@@ -68,9 +68,9 @@ async function explore(){
 async function mine(){
  const {member,user}=db.me()
  if(!user)return signInPage()
- if(!member)return shell('<section class="form-layout"><h1 class="screen-label">MEMBERSHIP PENDING</h1><p class="notice">Access requires approval.</p><a class="text-btn" href="#apply">MEMBERSHIP ↗</a></section>','mine')
+ if(!member)return shell('<section class="form-layout"><h1 class="screen-label">MEMBERSHIP PENDING</h1><p class="notice">Access requires approval. If you have been invited, refresh your membership status.</p><div class="form-actions"><button class="text-btn" data-action="check-membership">CHECK STATUS ↗</button><a class="text-btn" href="#apply">MEMBERSHIP ↗</a></div></section>','mine')
  const spaces=await db.listSpaces('mine')
- return shell(`<section class="collection-page"><div class="collection-head"><h1>MY SPACES</h1><div class="form-actions"><button class="text-btn" data-action="import-space">IMPORT SPACE ↑</button><a href="#new" class="text-btn">+ NEW SPACE</a></div></div>${spaces.length?displaySpaces(spaces):'<div class="space-start"><p>No Spaces yet. Create a private Space for the project you are working on.</p><a class="text-btn" href="#new">+ NEW SPACE</a></div>'}</section>`,'mine')
+ return shell(`<section class="collection-page"><div class="collection-head"><h1>MY SPACES</h1><div class="form-actions"><button class="text-btn" data-action="import-space">IMPORT JSON ↑</button><button class="text-btn" data-action="restore-backup">RESTORE BACKUP ↑</button><a href="#new" class="text-btn">+ NEW SPACE</a></div></div>${spaces.length?displaySpaces(spaces):'<div class="space-start"><p>No Spaces yet. Create a private Space for the project you are working on.</p><a class="text-btn" href="#new">+ NEW SPACE</a></div>'}</section>`,'mine')
 }
 function materialHtml(m,mode,edit=false,index=0,total=0){
  const searchText=[m.title,m.body,m.type,m.url].filter(Boolean).join(' ').toLowerCase()
@@ -118,7 +118,7 @@ async function spacePage(spaceId){
  const body=appState.view==='build'?buildView(s,editable):appState.view==='operate'?operationView(logs,releases,editable):materialView
  const hasSide=owner||releases.length>0
  const publicJsonUrl=db.isLive&&s.visibility==='public'&&!s.materials.some(m=>m.storage_path)?db.publicSpaceDocumentUrl(s.id):null
- return shell(`<section class="space-hero"><h1 class="space-title">${e(s.title)}</h1>${s.summary?`<p class="space-summary">${e(s.summary)}</p>`:''}<div class="space-meta"><span>${e(s.visibility.toUpperCase())}</span><span>${s.materials.length} MATERIAL${s.materials.length===1?'':'S'}</span>${s.parent_release_id?'<span>FORK</span>':''}</div></section><nav class="tabbar" aria-label="Space views"><button class="tab ${appState.view==='grid'?'active':''}" data-action="view" data-view="grid">GRID</button><button class="tab ${appState.view==='doc'?'active':''}" data-action="view" data-view="doc">DOCUMENT</button><button class="tab ${appState.view==='build'?'active':''}" data-action="view" data-view="build">BUILD</button><button class="tab ${appState.view==='operate'?'active':''}" data-action="view" data-view="operate">OPERATE</button><span class="spacer"></span>${editable?'<button class="text-btn" data-action="upload-media">+ UPLOAD</button><button class="text-btn" data-action="add-material">+ ADD</button>':''}${publicJsonUrl?`<a class="text-btn" href="${e(publicJsonUrl)}" target="_blank" rel="noopener noreferrer">OPEN JSON ↗</a>`:''}<button class="text-btn" data-action="export-space">EXPORT JSON ↓</button><button class="text-btn" data-action="copy-link">SHARE ↗</button></nav><div class="split ${hasSide?'':'split-full'}"><section>${body}${connectedSpacesHtml(connections,editable)}</section>${hasSide?`<aside class="aside"><div class="space-actions">${owner?'<button class="text-btn" data-action="edit-space">EDIT</button><button class="text-btn" data-action="invite">INVITE</button>':''}</div>${owner?`<div class="releases"><div class="section-head"><h3>COLLABORATORS</h3></div>${collaborators.length?collaborators.map(c=>`<div class="release-row"><span>${e(c.email)}</span><button class="text-btn small-link" data-action="revoke-collaborator" data-email="${e(c.email)}">REVOKE</button></div>`).join(''):'<p class="micro">No collaborators yet.</p>'}</div>`:''}${owner||releases.length?`<div class="releases"><div class="section-head"><h3>RELEASES</h3>${owner?'<button class="text-btn" data-action="release">+ RELEASE</button>':''}</div>${releases.map(r=>`<div class="release-row"><span>v${e(r.version)} · ${shortDate(r.created_at)}</span>${s.visibility==='public'&&member?`<button class="text-btn" data-action="fork" data-release="${e(r.id)}">FORK ↗</button>`:''}</div>`).join('')}</div>`:''}</aside>`:''}</div>`,'space')
+ return shell(`<section class="space-hero"><h1 class="space-title">${e(s.title)}</h1>${s.summary?`<p class="space-summary">${e(s.summary)}</p>`:''}<div class="space-meta"><span>${e(s.visibility.toUpperCase())}</span><span>${s.materials.length} MATERIAL${s.materials.length===1?'':'S'}</span>${s.parent_release_id?'<span>FORK</span>':''}</div></section><nav class="tabbar" aria-label="Space views"><button class="tab ${appState.view==='grid'?'active':''}" data-action="view" data-view="grid">GRID</button><button class="tab ${appState.view==='doc'?'active':''}" data-action="view" data-view="doc">DOCUMENT</button><button class="tab ${appState.view==='build'?'active':''}" data-action="view" data-view="build">BUILD</button><button class="tab ${appState.view==='operate'?'active':''}" data-action="view" data-view="operate">OPERATE</button><span class="spacer"></span>${editable?'<button class="text-btn" data-action="upload-media">+ UPLOAD</button><button class="text-btn" data-action="add-material">+ ADD</button>':''}${publicJsonUrl?`<a class="text-btn" href="${e(publicJsonUrl)}" target="_blank" rel="noopener noreferrer">OPEN JSON ↗</a>`:''}<button class="text-btn" data-action="export-space">EXPORT JSON ↓</button>${editable?'<button class="text-btn" data-action="backup-space">BACKUP ZIP ↓</button>':''}<button class="text-btn" data-action="copy-link">SHARE ↗</button></nav><div class="split ${hasSide?'':'split-full'}"><section>${body}${connectedSpacesHtml(connections,editable)}</section>${hasSide?`<aside class="aside"><div class="space-actions">${owner?'<button class="text-btn" data-action="edit-space">EDIT</button><button class="text-btn" data-action="invite">INVITE</button>':''}</div>${owner?`<div class="releases"><div class="section-head"><h3>COLLABORATORS</h3></div>${collaborators.length?collaborators.map(c=>`<div class="release-row"><span>${e(c.email)}</span><button class="text-btn small-link" data-action="revoke-collaborator" data-email="${e(c.email)}">REVOKE</button></div>`).join(''):'<p class="micro">No collaborators yet.</p>'}</div>`:''}${owner||releases.length?`<div class="releases"><div class="section-head"><h3>RELEASES</h3>${owner?'<button class="text-btn" data-action="release">+ RELEASE</button>':''}</div>${releases.map(r=>`<div class="release-row"><span>v${e(r.version)} · ${shortDate(r.created_at)}</span>${s.visibility==='public'&&member?`<button class="text-btn" data-action="fork" data-release="${e(r.id)}">FORK ↗</button>`:''}</div>`).join('')}</div>`:''}</aside>`:''}</div>`,'space')
 }
 function newPage(){
  const {member}=db.me()
@@ -140,7 +140,7 @@ function privacyPage(){
 }
 function signInPage(){
  const {user,member,demo}=db.me()
- if(user)return shell(`<article class="utility-document"><h1>ACCOUNT</h1><div class="utility-copy"><p>${e(user.email||'Demo account')}</p><p class="micro">${member?'ACTIVE':'PENDING APPROVAL'}</p><div class="form-actions">${member?'<a class="text-btn" href="#mine">MY SPACES ↗</a>':''}${!demo?'<button class="text-btn" data-action="signout">SIGN OUT</button>':'<button class="text-btn" data-action="reset-demo">RESET</button>'}</div></div></article>`,'signin')
+ if(user)return shell(`<article class="utility-document"><h1>ACCOUNT</h1><div class="utility-copy"><p>${e(user.email||'Demo account')}</p><p class="micro">${member?'ACTIVE':'PENDING APPROVAL'}</p>${!member?'<p><button class="text-btn" data-action="check-membership">CHECK STATUS ↗</button></p>':''}<div class="form-actions">${member?'<a class="text-btn" href="#mine">MY SPACES ↗</a>':''}${!demo?'<button class="text-btn" data-action="signout">SIGN OUT</button>':'<button class="text-btn" data-action="reset-demo">RESET</button>'}</div></div></article>`,'signin')
  return shell(`<article class="utility-document"><h1>SIGN IN</h1><div class="utility-copy">${db.authErrorMessage()?`<p class="notice error" role="alert">${e(db.authErrorMessage())}</p>`:''}<form data-form="signin"><div class="field"><label for="signin-email">EMAIL</label><input id="signin-email" type="email" name="email" autocomplete="email" placeholder="Email address" required></div><button class="text-btn" type="submit">SEND LINK ↗</button><p class="notice" data-form-status role="status"></p></form></div></article>`,'signin')
 }
 async function render(){const path=route(),sequence=++renderSequence;try{let html;if(path==='intro')html=introPage();else if(path==='example')html=examplePage();else if(path.startsWith('space/'))html=await spacePage(path.slice(6));else if(path==='explore')html=await explore();else if(path==='mine')html=await mine();else if(path==='new')html=newPage();else if(path==='about')html=aboutPage();else if(path==='apply')html=applyPage();else if(path==='early-access')html=earlyAccessPage();else if(path==='privacy')html=privacyPage();else if(path==='signin')html=signInPage();else html=await explore();if(sequence===renderSequence&&route()===path){root.innerHTML=html;document.title=(path==='intro'?'Research workspace':path==='example'?'Example Space':path==='explore'?'Explore':path.startsWith('space/')?'Space':path==='mine'?'My Spaces':'Base')+' — Base'}}catch(err){if(sequence!==renderSequence||route()!==path)return;root.innerHTML=shell(`<div class="empty"><h3>Unable to load this page.</h3><p>${e(err.message)}</p><button class="btn ghost" data-action="retry">TRY AGAIN</button></div>`,'error')}}
@@ -156,6 +156,7 @@ root.addEventListener('click',async ev=>{
  if(action==='menu'){appState.mobileNav=!appState.mobileNav;await render();return}
  if(action==='account'){go('signin');return}
  if(action==='retry'){render();return}
+ if(action==='check-membership'){try{await db.init();await render();toast(db.me().member?'Access active.':'Membership still pending.')}catch(error){toast(error.message)}return}
  if(action==='reset-demo'){if(confirm('Clear all local preview changes and restore sample Spaces?')){db.resetDemo();go('explore');toast('Preview reset')}return}
  if(action==='signout'){await db.signOut();go('explore');return}
  if(action==='view'){appState.view=target.dataset.view;render();return}
@@ -175,6 +176,28 @@ root.addEventListener('click',async ev=>{
  }
  if(action==='import-space'){
   modalForm('Import Space',`<p class="micro">BASE SPACE JSON / V1 · IMPORTS AS A NEW PRIVATE SPACE</p><div class="field"><label for="base-import-file">SPACE JSON FILE</label><input id="base-import-file" name="file" type="file" accept=".json,application/json" required></div><p class="micro">Text, links and external images only. Native uploaded files require a future archive format.</p>`,'IMPORT')
+  return
+ }
+ if(action==='restore-backup'){
+  modalForm('Restore backup',`<p class="micro">BASE WORKING-CONTENT ZIP · CREATES A NEW PRIVATE SPACE</p><div class="field"><label for="base-restore-file">BACKUP ZIP FILE</label><input id="base-restore-file" name="file" type="file" accept=".zip,application/zip" required></div><p class="micro">Includes original uploaded images and PDFs. Releases, collaborator permissions and activity logs are not restored.</p>`,'RESTORE')
+  return
+ }
+ if(action==='backup-space'){
+  if(!id)return
+  target.disabled=true
+  try{
+   const blob=await db.exportSpaceBackup(id)
+   const space=await db.getSpace(id)
+   const filename='base-'+(space.title.toLowerCase().replace(/[^a-z0-9_-]+/g,'-').slice(0,55)||'space')+'.backup.zip'
+   const objectUrl=URL.createObjectURL(blob)
+   try{
+    const link=document.createElement('a')
+    link.href=objectUrl;link.download=filename
+    document.body.append(link);link.click();link.remove()
+   }finally{setTimeout(()=>URL.revokeObjectURL(objectUrl),1000)}
+   toast('Backup ZIP prepared, including uploaded media.')
+  }catch(error){toast(error.message)}
+  finally{target.disabled=false}
   return
  }
  if(action==='export-space'){
@@ -263,6 +286,13 @@ root.addEventListener('input',ev=>{
 })
 document.addEventListener('submit',async ev=>{const form=ev.target.closest('[data-form]');if(!form)return;ev.preventDefault();const kind=form.dataset.form;const id=currentId();let done=null;
  if(kind==='new'){done=await perform(()=>db.createSpace({title:value(form,'title'),summary:value(form,'summary'),visibility:value(form,'visibility')}),form);if(done)go('space/'+done.id)}
+ if(kind==='restore-backup'){
+  done=await perform(async()=>{
+   const file=form.elements.namedItem('file')?.files?.[0]
+   return db.importSpaceBackup(file)
+  },form)
+  if(done){go('space/'+done);toast('Backup restored as an independent private Space.')}
+ }
  if(kind==='import-space'){
   done=await perform(async()=>{
    const file=form.elements.namedItem('file')?.files?.[0]

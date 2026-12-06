@@ -195,6 +195,37 @@ try{
  assert.match(await cdp.eval('document.body.textContent'),/Browser-tested observation/)
  console.log('PASS: import a new private Space from JSON through browser form')
 
+ // A different working-content backup includes the current material order and
+ // restores via the real ZIP file-picker UI to a fresh private Space.
+ const backupValidated=await cdp.eval(`(async()=>{
+  const db=await import('./src/store.js')
+  const archives=await import('./src/archive.js')
+  window.__baseArchiveSource=location.hash
+  window.__baseArchiveBlob=await db.exportSpaceBackup(location.hash.slice(7))
+  const loaded=await archives.parseBackup(new Uint8Array(await window.__baseArchiveBlob.arrayBuffer()))
+  return loaded.manifest.format==='org.base.space.backup'&&
+   loaded.manifest.materials.length===2&&window.__baseArchiveBlob.type==='application/zip'
+ })()`)
+ assert.equal(backupValidated,true,'Full ZIP backup could not be generated')
+
+ await cdp.eval(`location.hash='#mine'`)
+ await cdp.until(`!!document.querySelector('[data-action="restore-backup"]')`,'Backup restore entrypoint')
+ await cdp.eval(`document.querySelector('[data-action="restore-backup"]').click()`)
+ await cdp.until(`!!document.querySelector('form[data-form="restore-backup"]')`,'Backup file chooser')
+ await cdp.eval(`(()=>{
+  const form=document.querySelector('form[data-form="restore-backup"]')
+  const file=new File([window.__baseArchiveBlob],'study.backup.zip',{type:'application/zip'})
+  const transfer=new DataTransfer()
+  transfer.items.add(file)
+  form.elements.namedItem('file').files=transfer.files
+  form.requestSubmit()
+ })()`)
+ await cdp.until(`location.hash.startsWith('#space/')&&
+   location.hash!==window.__baseArchiveSource&&
+   document.querySelector('.doc-item h3, .material h3')?.textContent==='Second observation'`,'ZIP restored independent Space')
+ assert.match(await cdp.eval('document.body.textContent'),/PRIVATE/)
+ console.log('PASS: ZIP backup restored as a new private Space through browser form')
+
  assert.deepEqual(cdp.exceptions,[], 'Uncaught JavaScript browser exceptions: '+cdp.exceptions.join('; '))
  console.log('PASS: no uncaught browser JavaScript exceptions')
 }finally{

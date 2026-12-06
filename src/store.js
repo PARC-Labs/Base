@@ -1,6 +1,7 @@
 import { config } from './config.js'
 import {prepareMedia} from './media.js'
 import {serializePortableSpace,parsePortableSpace} from './portable.js'
+import {BACKUP_FORMAT,BACKUP_VERSION,MAX_BACKUP_BYTES,MAX_BACKUP_MEDIA,archiveName,looksLikeMedia,sha256,validateManifest,makeZip,parseBackup} from './archive.js'
 
 const browserPreview = typeof location !== 'undefined' && new URLSearchParams(location.search).get('preview') === '1'
 const live = Boolean(config.supabaseUrl && config.supabaseAnonKey) && !browserPreview && !(typeof process !== 'undefined' && process.env.BASE_PREVIEW_TEST === '1')
@@ -365,6 +366,106 @@ export async function importPortableSpace(contents){
  if(typeof imported!=='string'||! /^[0-9a-f-]{36}$/.test(imported))
   throw new Error('The import did not return a valid Space identifier.')
  return imported
+}
+// A full working-content archive includes the original bytes of every
+// uploaded WebP/PDF. A partial download never yields an apparently valid backup.
+// Existing Space JSON export deliberately remains text-only/interoperable.
+export async function exportSpaceBackup(spaceId){
+ ensureMember()
+ const space=await getSpace(spaceId)
+ if(!space?.can_edit)throw new Error('Only Space editors can create a working-content backup.')
+ const materialEntries=[],materials=[]
+ for(let i=0;i<space.materials.length;i++){
+  const m=space.materials[i]
+  const basic={type:m.type,title:m.title,body:m.body||null,url:null}
+  if(m.storage_path){
+   if(!live||!MEDIA_PATH.test(m.storage_path)||!m.asset_url)
+    throw new Error('An uploaded file is unavailable. No backup was produced.')
+   const mime=m.storage_path.endsWith('.pdf')?'application/pdf':'image/webp'
+   const path=archiveName(i,mime)
+   const source=new URL(m.asset_url)
+   if(source.origin!==new URL(config.supabaseUrl).origin)
+    throw new Error('The media location is not trusted.')
+   const response=await fetch(source.href,{
+    signal:typeof AbortSignal!=='undefined'&&AbortSignal.timeout?AbortSignal.timeout(UPLOAD_TIMEOUT_MS):undefined
+   })
+   if(!response.ok||Number(response.headers?.get('content-length')||0)>MAX_BACKUP_MEDIA)
+    throw new Error('Could not read an uploaded file for backup.')
+   const bytes=new Uint8Array(await response.arrayBuffer())
+   if(!looksLikeMedia(bytes,mime))throw new Error('An uploaded file is unreadable or exceeds 5 MB.')
+   basic.attachment={path,mime,bytes:bytes.length,sha256:await sha256(bytes)}
+   materialEntries.push({name:path,bytes})
+  }else{
+   if(m.type==='file')throw new Error('An uploaded PDF is missing its stored file.')
+   if(m.url)basic.url=new URL(m.url,location.origin+location.pathname).href
+  }
+  materials.push(basic)
+ }
+ const cover_url=space.cover_url?new URL(space.cover_url,location.origin+location.pathname).href:null
+ const manifest=validateManifest({
+  format:BACKUP_FORMAT,version:BACKUP_VERSION,
+  space:{title:space.title,summary:space.summary||'',cover_url},materials
+ })
+ const bytes=new TextEncoder().encode(JSON.stringify(manifest))
+ const backup=makeZip([{name:'manifest.json',bytes},...materialEntries])
+ if(backup.size>MAX_BACKUP_BYTES)throw new Error('Backup is too large. No partial file was saved.')
+ return backup
+}
+// Restoration always creates an independent, private Space. Archive metadata
+// cannot set identity, privileges, authorship, visibility or Storage paths.
+export async function importSpaceBackup(file){
+ ensureMember()
+ if(!file||typeof file.arrayBuffer!=='function'||file.size>MAX_BACKUP_BYTES)
+  throw new Error('Choose a Base backup ZIP no larger than 128 MB.')
+ const {manifest,entries}=await parseBackup(new Uint8Array(await file.arrayBuffer()))
+ if(!live&&manifest.materials.some(m=>m.attachment))
+  throw new Error('Restoring native media requires the connected Base site, not preview.')
+ let created=null
+ const uploaded=[]
+ try{
+  created=await createSpace({...manifest.space,visibility:'private'})
+  for(const m of manifest.materials){
+   if(!m.attachment){
+    await addMaterial(created.id,{type:m.type,title:m.title,body:m.body,url:m.url})
+    continue
+   }
+   const {path:archivedPath,mime}=m.attachment
+   const path=created.id+'/'+id()+(mime==='application/pdf'?'.pdf':'.webp')
+   const bytes=entries.get(archivedPath)
+   await uploadObject(path,new Blob([bytes],{type:mime}),mime)
+   uploaded.push(path)
+   await addMaterial(created.id,{
+    type:m.type,title:m.title,body:m.body,url:null,storage_path:path
+   })
+  }
+  return created.id
+ }catch(error){
+  if(!created)throw error
+  // Uploaded Storage objects must be removed before deleting the Space: RLS
+  // checks whether the caller may still edit the containing Space.
+  let cleaned=true
+  for(const path of uploaded.reverse()){
+   try{await deleteObject(path)}catch{cleaned=false}
+  }
+  if(cleaned){
+   try{
+    if(live){
+     const rows=await rest('spaces',
+      `id=eq.${encodeURIComponent(created.id)}&owner_id=eq.${encodeURIComponent(user.id)}&select=id`,
+      {method:'DELETE',prefer:'return=representation'})
+     if(rows.length!==1)cleaned=false
+    }else{
+     const d=readDemo()
+     d.materials=d.materials.filter(m=>m.space_id!==created.id)
+     d.spaces=d.spaces.filter(s=>s.id!==created.id)
+     saveDemo()
+    }
+   }catch{cleaned=false}
+  }
+  if(!cleaned)
+   throw new Error('Backup restoration failed. A partial private Space may remain at #space/'+created.id+'. '+error.message)
+  throw new Error('Backup restoration failed; the new Space was rolled back. '+error.message)
+ }
 }
 export async function updateSpace(spaceId,values){ensureMember();if(!live){const d=readDemo();const s=d.spaces.find(x=>x.id===spaceId);Object.assign(s,values,{updated_at:now()});saveDemo();return s}
  const rows=await rest('spaces',`id=eq.${encodeURIComponent(spaceId)}&select=*`,{method:'PATCH',prefer:'return=representation',body:values});if(!rows?.length)throw new Error('Space not editable');return rows[0]}
