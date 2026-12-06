@@ -74,7 +74,8 @@ test('ZIP reader rejects duplicate file names, unsupported compression and unref
  assert.throws(()=>makeZip([{name:'../manifest.json',bytes:raw}]))
  assert.throws(()=>makeZip([{name:'manifest.json',bytes:raw},{name:'manifest.json',bytes:raw}]))
  const extra=makeZip([{name:'manifest.json',bytes:raw},{name:'media/9999.webp',bytes:media}])
- await assert.rejects(()=>parseBackup(new Uint8Array(await extra.arrayBuffer())))
+ const extraBytes=new Uint8Array(await extra.arrayBuffer())
+ await assert.rejects(()=>parseBackup(extraBytes))
  const {archive}=await fixture()
  const rawZip=new Uint8Array(await archive.arrayBuffer())
  // ZIP local header compression method lives at offset 8.
