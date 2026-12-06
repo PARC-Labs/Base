@@ -126,6 +126,22 @@ try{
  await cdp.until(`document.querySelector('.material p')?.textContent?.includes('edited and persisted')`,'edited note')
  console.log('PASS: edit note in place and persist body text')
 
+ await cdp.eval(`document.querySelector('[data-action="add-material"]').click()`)
+ await cdp.until(`!!document.querySelector('form[data-form="add-material"]')`,'second material dialog')
+ await cdp.eval(`(()=>{
+  const form=document.querySelector('form[data-form="add-material"]')
+  form.elements.namedItem('type').value='note'
+  form.elements.namedItem('title').value='Second observation'
+  form.elements.namedItem('body').value='Should become first.'
+  form.requestSubmit()
+ })()`)
+ await cdp.until(`document.querySelectorAll('.material').length===2`,'two materials')
+ await cdp.eval(`document.querySelectorAll('.material')[1].querySelector('[data-action="move-material"][data-direction="up"]').click()`)
+ await cdp.until(`document.querySelector('.material h3')?.textContent==='Second observation'`,'reordered materials in Grid')
+ await cdp.eval(`document.querySelector('[data-action="view"][data-view="doc"]').click()`)
+ await cdp.until(`document.querySelector('.doc-item h3')?.textContent==='Second observation'`,'same order in Document')
+ console.log('PASS: material reorder is preserved across Grid and Document')
+
  await cdp.eval(`document.querySelector('[data-action="connect-space"]').click()`)
  await cdp.until(`!!document.querySelector('form[data-form="connect-space"]')`,'connected Space modal')
  await cdp.eval(`(()=>{
@@ -153,7 +169,9 @@ try{
   window.__basePortableJson=await db.exportPortableSpace(location.hash.slice(7))
   const exported=JSON.parse(window.__basePortableJson)
   return exported.format==='org.base.space'&&exported.version===1&&
-   exported.materials.some(m=>m.title==='Browser-tested observation')
+   exported.materials.length===2&&
+   exported.materials[0].title==='Second observation'&&
+   exported.materials[1].title==='Browser-tested observation'
  })()`)
  assert.equal(exportValidated,true,'Export did not serialize the complete portable Space')
  console.log('PASS: export complete Space as v1 interchange')
