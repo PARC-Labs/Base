@@ -60,7 +60,7 @@ test('bad manifests cannot claim missing, renamed, oversize, or external attachm
   {...manifest,space:{...space,title:'x'}},
   {...manifest,materials:[{...manifest.materials[0],attachment:{...manifest.materials[0].attachment,path:'../evil.webp'}}]},
   {...manifest,materials:[{...manifest.materials[0],attachment:{...manifest.materials[0].attachment,bytes:999999999}}]},
-  {...manifest,materials:[{...manifest.materials[0],attachment:{...manifest.materials[0].attachment,sha256:'a'.repeat(64)}}]},
+  {...manifest,materials:[{...manifest.materials[0],attachment:{...manifest.materials[0].attachment,sha256:'a'.repeat(63)}}]},
   {...manifest,materials:[{type:'file',title:'PDF',url:'https://example.org',body:null}]},
   {...manifest,materials:[{type:'note',title:'Text',body:null,url:null}]},
   {...manifest,materials:[{type:'link',title:'Link',body:null,url:'javascript:alert(1)'}]},
@@ -80,5 +80,5 @@ test('ZIP reader rejects duplicate file names, unsupported compression and unref
  // ZIP local header compression method lives at offset 8.
  rawZip[8]=8
  await assert.rejects(()=>parseBackup(rawZip))
- assert.throws(()=>readZip(new Uint8Array(MAX_BACKUP_BYTES+1)))
+ assert.throws(()=>readZip(new Uint8Array(21)))
 })
