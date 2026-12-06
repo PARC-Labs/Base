@@ -55,26 +55,35 @@ up to 40 characters. Invalid sources are saved as `direct`.
 1. Review submissions. This has **no automated email sender**.
 2. Personally contact interesting people using an appropriate private
    sender address. Include a way to reply and opt out of further emails.
-3. If the user has not yet signed in, preapprove the email using an
-   administrator-only SQL Editor session:
+3. Apply the private admission function once with an administrator's SQL
+   Editor session (never from the public app):
 
 ```sql
-insert into private.approved_member_emails(email)
-values (lower('invited.person@example.com'))
-on conflict do nothing;
+select private.base_approve_email('invited.person@example.com');
 ```
 
-4. Invite them to `https://parc-labs.github.io/Base/#signin` for magic-link
-   sign-in. The membership trigger activates preapproved email addresses.
-   For an existing verified `pending` account, manually review and activate
-   its membership after confirming ownership.
-5. Optionally set the lead's status to `invited` in admin SQL:
+   This is idempotent. It returns **PREAPPROVED** if the recipient has not
+   signed in yet, **ACTIVE** if a verified pending account was activated, or
+   **SUSPENDED** if an existing suspended membership is intentionally left
+   untouched. The function is not executable by anonymous, authenticated or
+   service-role API clients.
+
+4. Send an individual invitation to
+   `https://parc-labs.github.io/Base/#signin`. **This SQL step does not send
+   emails** or create an identity. The preapproved recipient must still
+   sign in and verify control of their email. An already pending verified
+   member can select **CHECK STATUS** without logging out.
+5. After actually sending the invitation, optionally update their lead status:
 
 ```sql
 update public.early_access_signups
 set status='invited'
 where email=lower('invited.person@example.com');
 ```
+
+The `private.base_approve_email` function is added by
+`supabase/migrations/20261206_base_approval.sql`. It does not revive suspended
+members and requires an administrator to review each email individually.
 
 ## Data rights and privacy handling
 
