@@ -189,3 +189,11 @@ h1,h2,h3,p,figure{margin:0}.frame{display:grid;grid-template-rows:auto minmax(0,
 .material-controls{display:flex;flex-wrap:wrap;align-items:baseline;gap:15px 25px;margin-top:20px}
 .material-copy .material-controls .text-btn,.doc-item .material-controls .text-btn,.system-entry .material-controls .text-btn{display:inline-flex;margin:0;font-size:var(--text-xs)}
 @media(max-width:480px){.space-start{padding:28px 0 40px}.space-start-actions{gap:15px 24px}}
+
+/* Quiet, accessible order controls; the material itself remains primary. */
+.material-move-controls{display:inline-flex;gap:13px;align-items:baseline}
+.material-controls [data-action="move-material"]{font-size:var(--text-xs);text-decoration:none}
+.material-controls [data-action="move-material"]:hover:not(:disabled){text-decoration:underline}
+.material-controls [data-action="move-material"]:disabled{opacity:.25;cursor:default}
+.material-move-controls[hidden]{display:none}
+@media(max-width:480px){.material-controls{gap:14px 21px}.material-move-controls{gap:12px}}
