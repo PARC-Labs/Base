@@ -422,6 +422,40 @@ export async function updateMaterial(spaceId,materialId,values){
  if(rows.length!==1)throw new Error('Material not editable. It may have been removed or access revoked.')
  return rows[0]
 }
+// Reorder against the full Space, not a filtered material search.
+ // The server performs the swap atomically and verifies current membership
+ // and Space edit rights; preview mode mirrors the same operation locally.
+export async function moveMaterial(spaceId,materialId,direction){
+ ensureMember()
+ if(direction!=='up'&&direction!=='down')throw new Error('Choose up or down.')
+ if(!live){
+  const d=readDemo()
+  if(!d.spaces.some(s=>s.id===spaceId))throw new Error('Space unavailable.')
+  const items=d.materials.filter(m=>m.space_id===spaceId)
+   .sort((a,b)=>a.position-b.position||a.id.localeCompare(b.id))
+  const index=items.findIndex(m=>m.id===materialId)
+  if(index<0)throw new Error('Material unavailable in this Space.')
+  const adjacent=index+(direction==='up'?-1:1)
+  if(adjacent<0||adjacent>=items.length)return false
+  const before=items.map(m=>[m,m.position])
+  const parent=d.spaces.find(s=>s.id===spaceId)
+  const previousUpdated=parent.updated_at
+  ;[items[index],items[adjacent]]=[items[adjacent],items[index]]
+  items.forEach((m,i)=>{m.position=i+1})
+  parent.updated_at=now()
+  try{saveDemo()}catch{
+   before.forEach(([m,position])=>{m.position=position})
+   parent.updated_at=previousUpdated
+   throw new Error('Could not save the updated order in this browser.')
+  }
+  return true
+ }
+ const result=await rpc('base_move_material',{
+  target_space_id:spaceId,target_material_id:materialId,move_direction:direction
+ })
+ if(typeof result!=='boolean')throw new Error('Could not verify material order.')
+ return result
+}
 async function uploadObject(path,blob,mime){
  if(!session?.access_token)throw new Error('Sign in to upload files.')
  if(session.refresh_token&&session.expires_at<=Math.floor(Date.now()/1000)+60&&!await refresh())throw new Error('Could not refresh your session. Try again.')
