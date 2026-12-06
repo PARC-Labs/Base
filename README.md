@@ -16,10 +16,11 @@
 - Immutable releases and private forks of publicly released Spaces, with server-enforced lineage; append-only activity records referencing a released version.
 - RLS-backed access, owner checks and server-validated release/fork operations.
 - Fully interactive **single-browser preview mode** without a backend.
+- Full Space working-content **ZIP backup and private restore** including original uploaded images and PDFs, with SHA-256 integrity checking and safety limits. See [backup guide](docs/backup.md). Historical releases, accounts and permissions are excluded.
 - Experimental Space Interchange v1: versioned JSON export, validation, and **atomic private import** of text and external references. See [protocol/README.md](protocol/README.md) and [the JSON schema](protocol/space-v1.schema.json). Native uploaded files are explicitly not exported by this format; complete data migration/federation is not yet supported.
 - Public, read-only [Space Interchange discovery manifest](protocol/manifest.json) and anonymous RLS-protected JSON endpoint for independently reading public Spaces; these do not expose private work or establish decentralized federation.
 
-**Not in v1:** paid image transformation services, full-text indexing, payment collection, automated admissions, notification delivery, member directory, automatic merge, executable protocols, agent orchestration or robotic operations. The Operate view records human activities; it does not execute procedures. These are deliberately not claimed as operational.
+**Not in v1:** archive of released history, payments, automated invitation emails, paid image transformation services, full-text indexing, payment collection, automated admissions, notification delivery, member directory, automatic merge, executable protocols, agent orchestration or robotic operations. The Operate view records human activities; it does not execute procedures. These are deliberately not claimed as operational.
 
 ## Run without accounts (preview mode)
 
@@ -51,11 +52,7 @@ Do not reuse Applied State's production database.
    values (lower('invited.member@example.com')) on conflict do nothing;
    ```
    Never commit real email addresses to the public repository. The email-link form can create an Auth identity. The database trigger grants active membership only to preapproved addresses; all other users remain `pending`.
-7. For a member who registered **before** preapproval, confirm ownership in **Authentication → Users** and activate manually:
-   ```sql
-   update public.memberships set status = 'active'
-   where user_id = '<VERIFIED_AUTH_USER_UUID>';
-   ```
+7. For approved invitations, a single administrator-only SQL command can now preapprove new emails and activate existing verified pending accounts. See [early-access invitation workflow](docs/early-access.md) and apply `supabase/migrations/20261206_base_approval.sql`. Suspended users are never automatically reactivated.
 8. Update `applicationsEmail` in `src/config.js`, or leave the expression-of-interest route explicitly closed.
 9. Deploy to any HTTPS static host (GitHub Pages requires base-path configuration, unless custom domain/subdomain is used; Vercel/Netlify root deployment works without modifications).
 
