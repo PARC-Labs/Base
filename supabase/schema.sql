@@ -229,280 +229,87 @@ begin
 end;
 $$;
 
--- Prevent edits to an existing release indirectly via Storage deletion.
--- Native files remain deletable only while they have no live material or
--- historical release reference. This still allows cleaning failed uploads.
+-- Base media hardening: only referenced media may be read, and working
+-- materials or immutable releases prevent direct Storage object deletion.
+-- Failed uploads with no references remain eligible for cleanup.
+create or replace function private.base_media_referenced(
+ v_space_id uuid,target_name text
+) returns boolean
+language sql stable security definer set search_path = '' as $$
+ select
+  exists(
+   select 1 from public.materials m
+   where m.space_id=v_space_id and m.storage_path=target_name
+  ) or exists(
+   select 1 from public.releases r
+   where r.space_id=v_space_id and exists(
+    select 1 from jsonb_array_elements(
+     case when jsonb_typeof(r.snapshot->'materials')='array'
+       then r.snapshot->'materials' else '[]'::jsonb end
+    ) as item
+    where item->>'storage_path'=target_name
+   )
+  );
+$$;
+-- Called only by the controlled, security-definer policy helpers.
+revoke all on function private.base_media_referenced(uuid,text)
+ from public,anon,authenticated,service_role;
+
+create or replace function private.base_media_read_permitted(target_name text)
+returns boolean
+language plpgsql stable security definer set search_path = '' as $$
+declare
+ actor uuid := auth.uid();
+ v_space_id uuid;
+begin
+ if target_name is null or target_name !~
+  '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[.](webp|pdf)$'
+ then return false; end if;
+ v_space_id:=split_part(target_name,'/',1)::uuid;
+ return private.can_read_space(v_space_id,actor)
+  and private.base_media_referenced(v_space_id,target_name);
+end;
+$$;
+revoke all on function private.base_media_read_permitted(text)
+ from public,anon,authenticated,service_role;
+grant execute on function private.base_media_read_permitted(text)
+ to anon,authenticated;
+
 create or replace function private.base_media_delete_permitted(target_name text)
 returns boolean
-language plpgsql stable security definer set search_path = ''
-as $
+language plpgsql stable security definer set search_path = '' as $$
 declare
  actor uuid := auth.uid();
  v_space_id uuid;
 begin
  if actor is null or target_name is null or target_name !~
-  '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[.](webp|pdf) privileged logic stays outside API schemas.
-create function public.release_space(target_space_id uuid) returns uuid
- language sql security invoker set search_path='' as $$select private.release_space_internal(target_space_id)$$;
-create function public.fork_release(target_release_id uuid) returns uuid
- language sql security invoker set search_path='' as $$select private.fork_release_internal(target_release_id)$$;
-create function public.invite_space_collaborator(target_space_id uuid,invitee_email text) returns void
- language sql security invoker set search_path='' as $$select private.invite_space_collaborator_internal(target_space_id,invitee_email)$$;
-
--- Atomic, permission-checked reordering. Material IDs, native media paths,
--- release snapshots and neighboring Spaces are never altered.
-create function private.base_move_material_internal(
- target_space_id uuid, target_material_id uuid, move_direction text
-) returns boolean language plpgsql security definer set search_path='' as $
-declare
- actor uuid := auth.uid();
- ordered_ids uuid[] := array[]::uuid[];
- item record;
- current_index int;
- adjacent_index int;
- adjacent_id uuid;
- original_position bigint;
- adjacent_position bigint;
-begin
- if actor is null or move_direction is null
-    or move_direction not in ('up','down')
-    or not private.can_edit_space(target_space_id,actor)
- then
-  raise exception 'Not authorised to reorder materials' using errcode='42501';
- end if;
- -- Lock the owning Space to serialize concurrent reorder requests. Recheck
- -- membership after acquiring the lock so revocations remain authoritative.
- perform 1 from public.spaces where id=target_space_id for update;
- if not found or not private.can_edit_space(target_space_id,actor) then
-  raise exception 'Space not editable' using errcode='42501';
- end if;
- for item in
-  select id from public.materials
-   where space_id=target_space_id
-   order by position,id for update
- loop
-  ordered_ids:=array_append(ordered_ids,item.id);
- end loop;
- current_index:=array_position(ordered_ids,target_material_id);
- if current_index is null then
-  raise exception 'Material unavailable in this Space' using errcode='22023';
- end if;
- adjacent_index:=current_index+case when move_direction='up' then -1 else 1 end;
- if adjacent_index < 1 or adjacent_index > array_length(ordered_ids,1) then
-  return false;
- end if;
- adjacent_id:=ordered_ids[adjacent_index];
- select position into original_position from public.materials
-  where id=target_material_id and space_id=target_space_id;
- select position into adjacent_position from public.materials
-  where id=adjacent_id and space_id=target_space_id;
- if original_position=adjacent_position then
-  raise exception 'Ambiguous material ordering' using errcode='22023';
- end if;
- update public.materials
-  set position=case when id=target_material_id then adjacent_position
-                    else original_position end
-  where space_id=target_space_id and id in (target_material_id,adjacent_id);
- return true;
-end;
-$;
-
-create function public.base_move_material(
- target_space_id uuid,target_material_id uuid,move_direction text
-) returns boolean language sql security invoker set search_path='' as $
- select private.base_move_material_internal(target_space_id,target_material_id,move_direction);
-$;
-revoke all on function private.base_move_material_internal(uuid,uuid,text),
- public.base_move_material(uuid,uuid,text) from public,anon,authenticated;
-grant execute on function private.base_move_material_internal(uuid,uuid,text),
- public.base_move_material(uuid,uuid,text) to authenticated;
-
-alter table public.profiles enable row level security;
-alter table public.memberships enable row level security;
-alter table public.spaces enable row level security;
-alter table public.space_collaborators enable row level security;
-alter table public.materials enable row level security;
-alter table public.releases enable row level security;
-alter table public.operation_logs enable row level security;
-alter table public.profiles force row level security;
-alter table public.memberships force row level security;
-alter table public.spaces force row level security;
-alter table public.space_collaborators force row level security;
-alter table public.materials force row level security;
-alter table public.releases force row level security;
-alter table public.operation_logs force row level security;
-
-revoke all on public.profiles,public.memberships,public.spaces,
- public.space_collaborators,public.materials,public.releases,public.operation_logs from public,anon,authenticated;
-grant select on public.profiles to anon,authenticated;
-grant update(display_name,bio) on public.profiles to authenticated;
-grant select on public.memberships to authenticated;
-grant select on public.spaces,public.materials,public.releases to anon,authenticated;
--- Do not allow browser inserts or updates to forge a fork parent, owner,
--- or attribution after creation. Only trusted server RPC can set lineage.
-grant insert(owner_id,title,summary,author_name,cover_url,visibility),
- update(title,summary,cover_url,visibility), delete on public.spaces to authenticated;
-grant delete on public.materials to authenticated;
-grant insert(space_id,type,title,url,body,storage_path),
- update(title,url,body) on public.materials to authenticated;
-grant select on public.operation_logs to anon,authenticated;
-grant insert(space_id,release_id,actor_id,title,details) on public.operation_logs to authenticated;
-grant select on public.space_collaborators to authenticated;
-
-create policy profile_read on public.profiles for select to anon,authenticated using(true);
-create policy profile_update on public.profiles for update to authenticated
- using(id=(select auth.uid())) with check(id=(select auth.uid()));
-create policy memberships_self on public.memberships for select to authenticated
- using(user_id=(select auth.uid()));
-create policy spaces_read on public.spaces for select to anon,authenticated
- using(visibility='public' or private.can_read_space(id,(select auth.uid())));
-create policy spaces_insert on public.spaces for insert to authenticated
- with check(owner_id=(select auth.uid()) and private.active_member((select auth.uid())));
-create policy spaces_update on public.spaces for update to authenticated
- using(owner_id=(select auth.uid()) and private.active_member((select auth.uid())))
- with check(owner_id=(select auth.uid()) and private.active_member((select auth.uid())));
-create policy spaces_delete on public.spaces for delete to authenticated
- using(owner_id=(select auth.uid()) and private.active_member((select auth.uid())));
-create policy collaborators_read on public.space_collaborators for select to authenticated
- using(user_id=(select auth.uid()) or exists(
-  select 1 from public.spaces s where s.id=space_id and s.owner_id=(select auth.uid())
- ));
-create policy materials_read on public.materials for select to anon,authenticated
- using(private.can_read_space(space_id,(select auth.uid())));
-create policy materials_insert on public.materials for insert to authenticated
- with check(private.can_edit_space(space_id,(select auth.uid())));
-create policy materials_update on public.materials for update to authenticated
- using(private.can_edit_space(space_id,(select auth.uid())))
- with check(private.can_edit_space(space_id,(select auth.uid())));
-create policy materials_delete on public.materials for delete to authenticated
- using(private.can_edit_space(space_id,(select auth.uid())));
-create policy releases_read on public.releases for select to anon,authenticated
- using(private.can_read_space(space_id,(select auth.uid())));
--- Append-only operational records are always tied to an immutable release.
--- Only authorised, active contributors may add records; nobody may edit history.
-create policy operation_logs_read on public.operation_logs for select to anon,authenticated
- using(private.can_read_space(space_id,(select auth.uid())));
-create policy operation_logs_insert on public.operation_logs for insert to authenticated
- with check(actor_id=(select auth.uid())
-  and private.can_edit_space(space_id,(select auth.uid())));
-
-revoke all on function private.active_member(uuid),private.can_read_space(uuid,uuid),
- private.can_edit_space(uuid,uuid),private.release_space_internal(uuid),
- private.fork_release_internal(uuid),private.invite_space_collaborator_internal(uuid,text)
- from public,anon,authenticated;
-revoke all on function public.release_space(uuid),public.fork_release(uuid),
- public.invite_space_collaborator(uuid,text) from public,anon,authenticated;
-grant usage on schema private to anon,authenticated;
-grant execute on function private.active_member(uuid),private.can_read_space(uuid,uuid) to anon,authenticated;
-grant execute on function private.can_edit_space(uuid,uuid),private.release_space_internal(uuid),
- private.fork_release_internal(uuid),private.invite_space_collaborator_internal(uuid,text) to authenticated;
-grant execute on function public.release_space(uuid),public.fork_release(uuid),
- public.invite_space_collaborator(uuid,text) to authenticated;
-
--- Profiles cannot grant themselves a membership. Only trusted SQL administration can.
--- To activate an invited account, run in SQL Editor after verifying identity:
--- update public.memberships set status='active' where user_id='<USER_UUID>';
-commit;
- then
-  raise exception 'Invalid email address' using errcode='22023';
- end if;
- insert into private.approved_member_emails(email)
- values(normalized) on conflict do nothing;
- select u.id,u.email_confirmed_at into account
- from auth.users u where lower(u.email)=normalized order by u.created_at limit 1;
- if not found then return 'PREAPPROVED: send an invitation to sign in';end if;
- if account.email_confirmed_at is null then
-  return 'PREAPPROVED: account email verification still required';
- end if;
- select m.status into existing_status from public.memberships m where m.user_id=account.id;
- if existing_status='suspended' then return 'SUSPENDED: no membership change';end if;
- insert into public.memberships(user_id,status) values(account.id,'active')
- on conflict(user_id) do update set status='active'
-  where public.memberships.status='pending';
- return 'ACTIVE: independently send an invitation or confirmation';
-end;
-$;
-revoke all on function private.base_approve_email(text) from public,anon,authenticated,service_role;
-grant execute on function private.base_approve_email(text) to postgres;
-
-create function private.create_profile()
-returns trigger language plpgsql security definer set search_path='' as $
-declare is_approved boolean;
-begin
- select exists(
-  select 1 from private.approved_member_emails a
-  where a.email = lower(btrim(new.email))
- ) into is_approved;
- insert into public.profiles(id,display_name) values(new.id,'Member') on conflict do nothing;
- insert into public.memberships(user_id,status)
- values(new.id,case when is_approved then 'active' else 'pending' end)
- on conflict do nothing;
- return new;
-end;
-$;
-create trigger auth_profile_created after insert on auth.users
-for each row execute function private.create_profile();
-
--- A release is an immutable snapshot. Only an active owner can publish a release.
-create function private.release_space_internal(target_space_id uuid)
-returns uuid language plpgsql security definer set search_path='' as $$
-declare actor uuid:=auth.uid(); item record; next_version int; new_id uuid; snapshot_data jsonb;
-begin
- if not private.active_member(actor) or not exists(
-  select 1 from public.spaces where id=target_space_id and owner_id=actor
- ) then raise exception 'Not authorised' using errcode='42501';end if;
- perform 1 from public.spaces where id=target_space_id for update;
- select coalesce(max(version),0)+1 into next_version from public.releases where space_id=target_space_id;
- select jsonb_build_object(
-  'title',s.title,'summary',s.summary,'cover_url',s.cover_url,'author_name',s.author_name,
-  'materials',coalesce((select jsonb_agg(jsonb_build_object(
-    'type',m.type,'title',m.title,'url',m.url,'body',m.body
-  ) order by m.position) from public.materials m where m.space_id=s.id),'[]'::jsonb)
- ) into snapshot_data from public.spaces s where s.id=target_space_id;
- insert into public.releases(space_id,version,snapshot)
- values(target_space_id,next_version,snapshot_data) returning id into new_id;
- return new_id;
+  '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[.](webp|pdf)$'
+ then return false; end if;
+ v_space_id:=split_part(target_name,'/',1)::uuid;
+ return private.can_edit_space(v_space_id,actor)
+  and not private.base_media_referenced(v_space_id,target_name);
 end;
 $$;
-create function private.fork_release_internal(target_release_id uuid)
-returns uuid language plpgsql security definer set search_path='' as $$
-declare actor uuid:=auth.uid(); r record; new_space uuid; material jsonb;
-begin
- if not private.active_member(actor) then raise exception 'Active membership required' using errcode='42501';end if;
- select rel.id, rel.snapshot, s.visibility into r
- from public.releases rel join public.spaces s on s.id=rel.space_id
- where rel.id=target_release_id;
- if not found or r.visibility<>'public' then raise exception 'This release is not forkable' using errcode='42501';end if;
- insert into public.spaces(owner_id,title,summary,author_name,cover_url,visibility,parent_release_id)
- values(actor,left(coalesce(r.snapshot->>'title','Untitled')||' — fork',140),
-  coalesce(r.snapshot->>'summary',''),
-  coalesce((select display_name from public.profiles where id=actor),'Member'),
-  nullif(r.snapshot->>'cover_url',''),'private',target_release_id)
- returning id into new_space;
- for material in select value from jsonb_array_elements(coalesce(r.snapshot->'materials','[]'::jsonb)) as t(value)
- loop
-  insert into public.materials(space_id,type,title,url,body)
-  values(new_space,material->>'type',material->>'title',nullif(material->>'url',''),nullif(material->>'body',''));
- end loop;
- return new_space;
-end;
-$$;
-create function private.invite_space_collaborator_internal(target_space_id uuid,invitee_email text)
-returns void language plpgsql security definer set search_path='' as $$
-declare actor uuid:=auth.uid(); invitee uuid;
-begin
- if not private.active_member(actor) or not exists(
-  select 1 from public.spaces where id=target_space_id and owner_id=actor
- ) then raise exception 'Not authorised' using errcode='42501';end if;
- select u.id into invitee from auth.users u
- join public.memberships m on m.user_id=u.id and m.status='active'
- where lower(u.email)=lower(trim(invitee_email)) limit 1;
- if invitee is null then raise exception 'No eligible member found' using errcode='22023';end if;
- if invitee=actor then raise exception 'You already own this Space' using errcode='22023';end if;
- insert into public.space_collaborators(space_id,user_id)
- values(target_space_id,invitee) on conflict do nothing;
-end;
-$$;
+revoke all on function private.base_media_delete_permitted(text)
+ from public,anon,authenticated,service_role;
+grant execute on function private.base_media_delete_permitted(text)
+ to authenticated;
+
+drop policy if exists base_media_read on storage.objects;
+create policy base_media_read on storage.objects
+ for select to anon,authenticated
+ using (
+  bucket_id='base-media'
+  and private.base_media_read_permitted(name)
+ );
+
+drop policy if exists base_media_delete on storage.objects;
+create policy base_media_delete on storage.objects
+ for delete to authenticated
+ using (
+  bucket_id='base-media'
+  and private.base_media_delete_permitted(name)
+ );
 
 -- Exposed RPC entrypoints execute with caller rights; privileged logic stays outside API schemas.
 create function public.release_space(target_space_id uuid) returns uuid
