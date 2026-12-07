@@ -43,6 +43,23 @@ begin
  if private.base_media_read_permitted(path) then
   raise exception 'Unreferenced upload was readable';
  end if;
+ perform set_config('storage.operation','object.list',true);
+ if storage.allow_any_operation(array['object.delete','object.delete_many']) then
+  raise exception 'Orphan file may be listed using the cleanup policy';
+ end if;
+ perform set_config('storage.operation','object.delete',true);
+ if not storage.allow_any_operation(array['object.delete','object.delete_many']) then
+  raise exception 'Single-object orphan cleanup route not recognized';
+ end if;
+ perform set_config('storage.operation','object.delete_many',true);
+ if not storage.allow_any_operation(array['object.delete','object.delete_many']) then
+  raise exception 'Batch-object orphan cleanup route not recognized';
+ end if;
+ perform set_config('storage.operation','object.sign',true);
+ if storage.allow_any_operation(array['object.delete','object.delete_many']) then
+  raise exception 'Orphan cleanup may sign a download URL';
+ end if;
+ perform set_config('storage.operation','',true);
  perform set_config('request.jwt.claim.sub',foreign_id::text,true);
  if private.base_media_delete_permitted(path) then
   raise exception 'Non-editor could delete another Space media';
@@ -91,6 +108,13 @@ begin
  where schemaname='storage' and tablename='objects' and policyname='base_media_read';
  if policy_text is null or position('base_media_read_permitted' in policy_text)=0 then
   raise exception 'Storage SELECT policy does not require material references';
+ end if;
+ select qual into policy_text from pg_policies
+ where schemaname='storage' and tablename='objects'
+  and policyname='base_media_orphan_cleanup_select';
+ if policy_text is null or position('allow_any_operation' in policy_text)=0
+  or position('base_media_delete_permitted' in policy_text)=0 then
+  raise exception 'Orphan SELECT was not scoped to Storage deletion';
  end if;
  if has_function_privilege('anon','private.base_media_referenced(uuid,text)','EXECUTE') then
   raise exception 'Internal reference lookup callable by anonymous role';
