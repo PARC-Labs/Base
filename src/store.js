@@ -467,6 +467,43 @@ export async function importSpaceBackup(file){
   throw new Error('Backup restoration failed; the new Space was rolled back. '+error.message)
  }
 }
+// A permanent application URL identifies a *material*, never a short-lived
+// Storage download. It deliberately contains no account credentials or
+// signed file URLs. Private Spaces still require access when opened.
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+export function materialPageUrl(spaceId,materialId){
+ if(!UUID.test(String(spaceId||''))||!UUID.test(String(materialId||'')))
+  throw new Error('Invalid Space or material identifier.')
+ return new URL(location.pathname+'#space/'+spaceId+'/material/'+materialId,location.origin).href
+}
+// Referencing preserves a link to the public source, not a copied attachment
+// or a false claim of immutable provenance. The destination remains independently
+// owned; database RLS performs the final authorization on insertion.
+export async function referenceMaterial(sourceId,materialId,destinationId,note=''){
+ ensureMember()
+ if(!UUID.test(String(sourceId||''))||!UUID.test(String(materialId||''))||
+    !UUID.test(String(destinationId||'')))throw new Error('Invalid Space or material identifier.')
+ if(sourceId===destinationId)throw new Error('Choose another Space for this reference.')
+ const remark=String(note||'').trim()
+ if(remark.length>1000)throw new Error('Reference note must be 1,000 characters or less.')
+ const source=await getSpace(sourceId)
+ if(!source||source.visibility!=='public')
+  throw new Error('Only materials in public Spaces can be referenced.')
+ const material=source.materials.find(m=>m.id===materialId)
+ if(!material)throw new Error('The source material is no longer available.')
+ const target=await getSpace(destinationId)
+ if(!target?.can_edit)throw new Error('You cannot add references to the selected Space.')
+ const attribution='Referenced from '+source.title+
+  (source.author_name?' — '+source.author_name:'')+'.'
+ const body=remark?remark+'\n\n'+attribution:attribution
+ if(body.length>10000)throw new Error('Reference description is too long.')
+ return addMaterial(destinationId,{
+  type:'link',
+  title:material.title.slice(0,180),
+  url:materialPageUrl(sourceId,materialId),
+  body
+ })
+}
 export async function updateSpace(spaceId,values){ensureMember();if(!live){const d=readDemo();const s=d.spaces.find(x=>x.id===spaceId);Object.assign(s,values,{updated_at:now()});saveDemo();return s}
  const rows=await rest('spaces',`id=eq.${encodeURIComponent(spaceId)}&select=*`,{method:'PATCH',prefer:'return=representation',body:values});if(!rows?.length)throw new Error('Space not editable');return rows[0]}
 export async function addMaterial(spaceId,values){ensureMember();if(!live){const d=readDemo();const m={...values,space_id:spaceId,id:id(),position:d.materials.filter(x=>x.space_id===spaceId).length+1,created_at:now()};d.materials.push(m);saveDemo();return m}
