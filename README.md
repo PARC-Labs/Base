@@ -12,6 +12,7 @@
 - Connected Spaces: one-way links with automatically visible backlinks, original ownership preserved and privacy checked at both ends; in-Space material search in Grid and Document.
 - Material-level links and cross-Space references: copy a stable address for any saved material; reference a public source into an editable Space without duplicating the original. See [material reference guide](docs/material-references.md).
 - Free-tier private Supabase Storage bucket with Space-scoped file permissions, signed temporary viewing links and browser-local WebP compression.
+- Media integrity checks: unpublished orphan objects cannot be read or listed, released images/PDFs cannot be deleted via ordinary authenticated Storage calls, and failed backup restoration cleans material references before files. See [media security](docs/media-security.md).
 - Email-link sign-in: visitors can create a verified identity, but **only addresses preapproved by the institution receive active membership**. Others cannot access private Spaces.
 - Owner-authorised collaboration with existing active members (currently direct access grants, without acceptance or notifications).
 - Immutable releases and private forks of publicly released Spaces, with server-enforced lineage; append-only activity records referencing a released version.

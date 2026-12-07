@@ -441,11 +441,27 @@ export async function importSpaceBackup(file){
   return created.id
  }catch(error){
   if(!created)throw error
-  // Uploaded Storage objects must be removed before deleting the Space: RLS
-  // checks whether the caller may still edit the containing Space.
+  // Native Storage objects may now be deleted only after their working
+  // material records are removed, and never while a release references them.
+  // Clear the newly created private Space first, then clean only its uploads.
+  // If any step fails, keep the Space and report its ID for manual recovery.
   let cleaned=true
-  for(const path of uploaded.reverse()){
-   try{await deleteObject(path)}catch{cleaned=false}
+  try{
+   if(live){
+    await rest('materials',`space_id=eq.${encodeURIComponent(created.id)}`,{method:'DELETE'})
+    const remaining=await rest('materials',
+     `select=id&space_id=eq.${encodeURIComponent(created.id)}&limit=1`)
+    if(remaining.length)cleaned=false
+   }else{
+    const d=readDemo()
+    d.materials=d.materials.filter(m=>m.space_id!==created.id)
+    saveDemo()
+   }
+  }catch{cleaned=false}
+  if(cleaned){
+   for(const path of uploaded.reverse()){
+    try{await deleteObject(path)}catch{cleaned=false}
+   }
   }
   if(cleaned){
    try{
@@ -456,7 +472,6 @@ export async function importSpaceBackup(file){
      if(rows.length!==1)cleaned=false
     }else{
      const d=readDemo()
-     d.materials=d.materials.filter(m=>m.space_id!==created.id)
      d.spaces=d.spaces.filter(s=>s.id!==created.id)
      saveDemo()
     }
