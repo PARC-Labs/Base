@@ -11,6 +11,12 @@ const icon={arrow:'↗',fork:'⑂',add:'＋',close:'×',search:'⌕'}
 const nav=[['explore','EXPLORE'],['mine','MY SPACES'],['about','ABOUT']]
 let renderSequence=0
 const route=()=>location.hash.replace(/^#/,'')||(db.isLive?'intro':'explore')
+const uuidSource='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+const spaceRoutePattern=new RegExp('^space/('+uuidSource+')(?:/material/('+uuidSource+'))?$','i')
+const parseSpaceRoute=path=>{
+ const match=spaceRoutePattern.exec(path)
+ return match?{spaceId:match[1],materialId:match[2]||null}:null
+}
 function go(path){if(route()===path)render();else location.hash='#'+path;scrollTo({top:0,behavior:'instant'})}
 function toast(message){const old=document.querySelector('.toast');old?.remove();const node=document.createElement('div');node.className='toast';node.role='status';node.textContent=message;document.body.append(node);setTimeout(()=>node.remove(),4500)}
 function navHtml(current){return nav.map(([key,title])=>`<a class="nav-link ${current===key?'active':''}" href="#${key}">${title}</a>`).join('')}
@@ -72,10 +78,13 @@ async function mine(){
  const spaces=await db.listSpaces('mine')
  return shell(`<section class="collection-page"><div class="collection-head"><h1>MY SPACES</h1><div class="form-actions"><button class="text-btn" data-action="import-space">IMPORT JSON ↑</button><button class="text-btn" data-action="restore-backup">RESTORE BACKUP ↑</button><a href="#new" class="text-btn">+ NEW SPACE</a></div></div>${spaces.length?displaySpaces(spaces):'<div class="space-start"><p>No Spaces yet. Create a private Space for the project you are working on.</p><a class="text-btn" href="#new">+ NEW SPACE</a></div>'}</section>`,'mine')
 }
-function materialHtml(m,mode,edit=false,index=0,total=0){
+function materialHtml(m,mode,edit=false,index=0,total=0,context={}){
  const searchText=[m.title,m.body,m.type,m.url].filter(Boolean).join(' ').toLowerCase()
  const hidden=appState.materialSearch&&!searchText.includes(appState.materialSearch)?' hidden':''
- const searchAttr=` data-material-search="${e(searchText)}"${hidden}`
+ const selected=!!m.id&&context.focusId===m.id
+ const anchor=m.id?` id="material-${e(m.id)}" tabindex="-1"`:''
+ const focusClass=selected?' material-focused':''
+ const searchAttr=`${anchor} data-material-search="${e(searchText)}"${hidden}`
  const url=safeUrl(m.asset_url||m.url)
  const image=m.type==='image'&&url, file=m.type==='file'
  const body=m.body?`<p>${e(m.body)}</p>`:''
@@ -86,9 +95,11 @@ function materialHtml(m,mode,edit=false,index=0,total=0){
  const remove=edit?`<button class="text-btn small-link" data-action="remove-material" data-id="${e(m.id)}">REMOVE</button>`:''
  const canMove=edit&&total>1&&!appState.materialSearch
  const moveControls=canMove?`<span class="material-move-controls"><button class="text-btn small-link" data-action="move-material" data-id="${e(m.id)}" data-direction="up" aria-label="Move ${e(m.title)} up" ${index===0?'disabled':''}>UP ↑</button><button class="text-btn small-link" data-action="move-material" data-id="${e(m.id)}" data-direction="down" aria-label="Move ${e(m.title)} down" ${index===total-1?'disabled':''}>DOWN ↓</button></span>`:''
- const controls=edit?`<div class="material-controls">${moveControls}${editAction}${remove}</div>`:''
- if(mode==='doc')return `<article class="doc-item"${searchAttr}>${image?`<img src="${e(url)}" loading="lazy" alt="${e(m.title||'Image')}">`:''}<h3>${e(m.title||'Untitled')}</h3>${body}${link}${missing}${controls}</article>`
- return `<article class="material"${searchAttr}>${image?`<img src="${e(url)}" loading="lazy" alt="${e(m.title||'Image')}">`:''}<div class="material-copy"><h3>${e(m.title||'Untitled')}</h3>${body}${link}${missing}${controls}</div></article>`
+ const share=context.share&&m.id?`<button class="text-btn small-link" data-action="copy-material-link" data-id="${e(m.id)}">LINK</button>`:''
+ const reference=context.reference&&m.id?`<button class="text-btn small-link" data-action="reference-material" data-id="${e(m.id)}">REFERENCE ↗</button>`:''
+ const controls=edit||share||reference?`<div class="material-controls">${moveControls}${share}${reference}${editAction}${remove}</div>`:''
+ if(mode==='doc')return `<article class="doc-item${focusClass}"${searchAttr}>${image?`<img src="${e(url)}" loading="lazy" alt="${e(m.title||'Image')}">`:''}<h3>${e(m.title||'Untitled')}</h3>${body}${link}${missing}${controls}</article>`
+ return `<article class="material${focusClass}"${searchAttr}>${image?`<img src="${e(url)}" loading="lazy" alt="${e(m.title||'Image')}">`:''}<div class="material-copy"><h3>${e(m.title||'Untitled')}</h3>${body}${link}${missing}${controls}</div></article>`
 }
 function connectedSpacesHtml(links,editable){
  const outgoing=links.outgoing||[],incoming=links.incoming||[]
@@ -96,26 +107,27 @@ function connectedSpacesHtml(links,editable){
  const items=(list,canRemove)=>list.map(l=>`<div class="connected-item"><div><a href="#space/${e(l.related.id)}" class="connected-title">${e(l.related.title)} ↗</a>${l.note?`<p class="connected-note">${e(l.note)}</p>`:''}</div>${editable&&canRemove?`<button class="text-btn small-link" data-action="disconnect-space" data-id="${e(l.id)}">REMOVE</button>`:''}</div>`).join('')
  return `<section class="connected-spaces"><div class="section-head"><h2>CONNECTIONS</h2>${editable?'<button class="text-btn" data-action="connect-space">+ CONNECT</button>':''}</div>${outgoing.length?items(outgoing,true):''}${incoming.length?`<p class="micro connection-heading">REFERENCED BY</p>${items(incoming,false)}`:''}</section>`
 }
-function buildView(space,editable){
+function buildView(space,editable,context={}){
  return `<div class="system-view">${[['COMPONENTS','component'],['PROCEDURES','procedure']].map(([label,kind])=>{
   const items=space.materials.filter(m=>m.type===kind)
-  return `<section class="system-group"><div class="section-head"><h3>${label}</h3>${editable?`<button class="text-btn" data-action="add-${kind}">+ ADD</button>`:''}</div>${items.map(m=>`<article class="system-entry"><h4>${e(m.title)}</h4><p>${e(m.body||'')}</p>${editable?`<div class="material-controls"><button class="text-btn small-link" data-action="edit-material" data-id="${e(m.id)}">EDIT</button><button class="text-btn small-link" data-action="remove-material" data-id="${e(m.id)}">REMOVE</button></div>`:''}</article>`).join('')}</section>`
+  return `<section class="system-group"><div class="section-head"><h3>${label}</h3>${editable?`<button class="text-btn" data-action="add-${kind}">+ ADD</button>`:''}</div>${items.map(m=>`<article class="system-entry${context.focusId===m.id?' material-focused':''}" id="material-${e(m.id)}" tabindex="-1"><h4>${e(m.title)}</h4><p>${e(m.body||'')}</p><div class="material-controls"><button class="text-btn small-link" data-action="copy-material-link" data-id="${e(m.id)}">LINK</button>${context.reference?`<button class="text-btn small-link" data-action="reference-material" data-id="${e(m.id)}">REFERENCE ↗</button>`:''}${editable?`<button class="text-btn small-link" data-action="edit-material" data-id="${e(m.id)}">EDIT</button><button class="text-btn small-link" data-action="remove-material" data-id="${e(m.id)}">REMOVE</button>`:''}</div></article>`).join('')}</section>`
  }).join('')}</div>`
 }
 function operationView(logs,releases,editable){
  const latest=releases[0]
  return `<div class="system-view"><div class="section-head"><h3>ACTIVITY</h3>${latest&&editable?'<button class="text-btn" data-action="record-activity">+ RECORD</button>':''}</div>${logs.map(log=>`<article class="system-entry"><p class="micro">${shortDate(log.created_at)}</p><h4>${e(log.title)}</h4>${log.details?`<p>${e(log.details)}</p>`:''}</article>`).join('')}${!latest&&editable?'<p class="micro">Create a release to record activity.</p>':''}</div>`
 }
-async function spacePage(spaceId){
+async function spacePage(spaceId,focusId=null){
  const s=await db.getSpace(spaceId)
  if(!s)return shell('<section class="form-layout"><h1 class="screen-label">SPACE UNAVAILABLE</h1><a href="#explore">EXPLORE ↗</a></section>','space')
  const {member,user}=db.me()
  const owner=!!member&&!!user&&s.owner_id===user.id,editable=!!member&&s.can_edit
+ const context={focusId,share:true,reference:!!member&&s.visibility==='public'}
  const [connections,releases,collaborators]=await Promise.all([db.listSpaceConnections(s.id),db.listReleases(s.id),owner?db.listCollaborators(s.id):[]])
  const logs=appState.view==='operate'?await db.listOperationLogs(s.id):[]
  const matching=s.materials.filter(m=>[m.title,m.body,m.type,m.url].filter(Boolean).join(' ').toLowerCase().includes(appState.materialSearch))
- const materialView=`<div class="material-searchbar" ${s.materials.length>6?'':'hidden'}><label for="material-search" class="visually-hidden">Search materials</label><input id="material-search" type="search" placeholder="SEARCH MATERIAL" value="${e(appState.materialSearch)}" aria-label="Search material in this Space"><span class="micro" id="material-search-count">${matching.length} / ${s.materials.length}</span></div><div class="${appState.view==='grid'?'materials':'document-view'}" ${editable?'data-media-dropzone="true"':''}>${s.materials.length?s.materials.map((m,i)=>materialHtml(m,appState.view,editable,i,s.materials.length)).join(''):editable?'<div class="space-start"><p>Start with a note, source or file from your project.</p><div class="space-start-actions"><button class="text-btn" data-action="add-material" data-kind="note">+ NOTE</button><button class="text-btn" data-action="add-material" data-kind="link">+ LINK</button><button class="text-btn" data-action="upload-media">+ UPLOAD</button></div></div>':'<p class="micro">No materials in this Space yet.</p>'}</div><p class="micro material-no-results" id="material-no-results" ${!appState.materialSearch||matching.length?'hidden':''}>No matching material.</p>`
- const body=appState.view==='build'?buildView(s,editable):appState.view==='operate'?operationView(logs,releases,editable):materialView
+ const materialView=`<div class="material-searchbar" ${s.materials.length>6?'':'hidden'}><label for="material-search" class="visually-hidden">Search materials</label><input id="material-search" type="search" placeholder="SEARCH MATERIAL" value="${e(appState.materialSearch)}" aria-label="Search material in this Space"><span class="micro" id="material-search-count">${matching.length} / ${s.materials.length}</span></div><div class="${appState.view==='grid'?'materials':'document-view'}" ${editable?'data-media-dropzone="true"':''}>${s.materials.length?s.materials.map((m,i)=>materialHtml(m,appState.view,editable,i,s.materials.length,context)).join(''):editable?'<div class="space-start"><p>Start with a note, source or file from your project.</p><div class="space-start-actions"><button class="text-btn" data-action="add-material" data-kind="note">+ NOTE</button><button class="text-btn" data-action="add-material" data-kind="link">+ LINK</button><button class="text-btn" data-action="upload-media">+ UPLOAD</button></div></div>':'<p class="micro">No materials in this Space yet.</p>'}</div><p class="micro material-no-results" id="material-no-results" ${!appState.materialSearch||matching.length?'hidden':''}>No matching material.</p>`
+ const body=appState.view==='build'?buildView(s,editable,context):appState.view==='operate'?operationView(logs,releases,editable):materialView
  const hasSide=owner||releases.length>0
  const publicJsonUrl=db.isLive&&s.visibility==='public'&&!s.materials.some(m=>m.storage_path)?db.publicSpaceDocumentUrl(s.id):null
  return shell(`<section class="space-hero"><h1 class="space-title">${e(s.title)}</h1>${s.summary?`<p class="space-summary">${e(s.summary)}</p>`:''}<div class="space-meta"><span>${e(s.visibility.toUpperCase())}</span><span>${s.materials.length} MATERIAL${s.materials.length===1?'':'S'}</span>${s.parent_release_id?'<span>FORK</span>':''}</div></section><nav class="tabbar" aria-label="Space views"><button class="tab ${appState.view==='grid'?'active':''}" data-action="view" data-view="grid">GRID</button><button class="tab ${appState.view==='doc'?'active':''}" data-action="view" data-view="doc">DOCUMENT</button><button class="tab ${appState.view==='build'?'active':''}" data-action="view" data-view="build">BUILD</button><button class="tab ${appState.view==='operate'?'active':''}" data-action="view" data-view="operate">OPERATE</button><span class="spacer"></span>${editable?'<button class="text-btn" data-action="upload-media">+ UPLOAD</button><button class="text-btn" data-action="add-material">+ ADD</button>':''}${publicJsonUrl?`<a class="text-btn" href="${e(publicJsonUrl)}" target="_blank" rel="noopener noreferrer">OPEN JSON ↗</a>`:''}<button class="text-btn" data-action="export-space">EXPORT JSON ↓</button>${editable?'<button class="text-btn" data-action="backup-space">BACKUP ZIP ↓</button>':''}<button class="text-btn" data-action="copy-link">SHARE ↗</button></nav><div class="split ${hasSide?'':'split-full'}"><section>${body}${connectedSpacesHtml(connections,editable)}</section>${hasSide?`<aside class="aside"><div class="space-actions">${owner?'<button class="text-btn" data-action="edit-space">EDIT</button><button class="text-btn" data-action="invite">INVITE</button>':''}</div>${owner?`<div class="releases"><div class="section-head"><h3>COLLABORATORS</h3></div>${collaborators.length?collaborators.map(c=>`<div class="release-row"><span>${e(c.email)}</span><button class="text-btn small-link" data-action="revoke-collaborator" data-email="${e(c.email)}">REVOKE</button></div>`).join(''):'<p class="micro">No collaborators yet.</p>'}</div>`:''}${owner||releases.length?`<div class="releases"><div class="section-head"><h3>RELEASES</h3>${owner?'<button class="text-btn" data-action="release">+ RELEASE</button>':''}</div>${releases.map(r=>`<div class="release-row"><span>v${e(r.version)} · ${shortDate(r.created_at)}</span>${s.visibility==='public'&&member?`<button class="text-btn" data-action="fork" data-release="${e(r.id)}">FORK ↗</button>`:''}</div>`).join('')}</div>`:''}</aside>`:''}</div>`,'space')
@@ -143,11 +155,11 @@ function signInPage(){
  if(user)return shell(`<article class="utility-document"><h1>ACCOUNT</h1><div class="utility-copy"><p>${e(user.email||'Demo account')}</p><p class="micro">${member?'ACTIVE':'PENDING APPROVAL'}</p>${!member?'<p><button class="text-btn" data-action="check-membership">CHECK STATUS ↗</button></p>':''}<div class="form-actions">${member?'<a class="text-btn" href="#mine">MY SPACES ↗</a>':''}${!demo?'<button class="text-btn" data-action="signout">SIGN OUT</button>':'<button class="text-btn" data-action="reset-demo">RESET</button>'}</div></div></article>`,'signin')
  return shell(`<article class="utility-document"><h1>SIGN IN</h1><div class="utility-copy">${db.authErrorMessage()?`<p class="notice error" role="alert">${e(db.authErrorMessage())}</p>`:''}<form data-form="signin"><div class="field"><label for="signin-email">EMAIL</label><input id="signin-email" type="email" name="email" autocomplete="email" placeholder="Email address" required></div><button class="text-btn" type="submit">SEND LINK ↗</button><p class="notice" data-form-status role="status"></p></form></div></article>`,'signin')
 }
-async function render(){const path=route(),sequence=++renderSequence;try{let html;if(path==='intro')html=introPage();else if(path==='example')html=examplePage();else if(path.startsWith('space/'))html=await spacePage(path.slice(6));else if(path==='explore')html=await explore();else if(path==='mine')html=await mine();else if(path==='new')html=newPage();else if(path==='about')html=aboutPage();else if(path==='apply')html=applyPage();else if(path==='early-access')html=earlyAccessPage();else if(path==='privacy')html=privacyPage();else if(path==='signin')html=signInPage();else html=await explore();if(sequence===renderSequence&&route()===path){root.innerHTML=html;document.title=(path==='intro'?'Research workspace':path==='example'?'Example Space':path==='explore'?'Explore':path.startsWith('space/')?'Space':path==='mine'?'My Spaces':'Base')+' — Base'}}catch(err){if(sequence!==renderSequence||route()!==path)return;root.innerHTML=shell(`<div class="empty"><h3>Unable to load this page.</h3><p>${e(err.message)}</p><button class="btn ghost" data-action="retry">TRY AGAIN</button></div>`,'error')}}
+async function render(){const path=route(),sequence=++renderSequence;try{let html;if(path==='intro')html=introPage();else if(path==='example')html=examplePage();else if(path.startsWith('space/')){const match=parseSpaceRoute(path);html=match?await spacePage(match.spaceId,match.materialId):shell('<section class="form-layout"><h1>SPACE UNAVAILABLE</h1></section>','space')}else if(path==='explore')html=await explore();else if(path==='mine')html=await mine();else if(path==='new')html=newPage();else if(path==='about')html=aboutPage();else if(path==='apply')html=applyPage();else if(path==='early-access')html=earlyAccessPage();else if(path==='privacy')html=privacyPage();else if(path==='signin')html=signInPage();else html=await explore();if(sequence===renderSequence&&route()===path){root.innerHTML=html;const focusId=parseSpaceRoute(path)?.materialId;if(focusId)document.getElementById('material-'+focusId)?.scrollIntoView?.({block:'center'});document.title=(path==='intro'?'Research workspace':path==='example'?'Example Space':path==='explore'?'Explore':path.startsWith('space/')?'Space':path==='mine'?'My Spaces':'Base')+' — Base'}}catch(err){if(sequence!==renderSequence||route()!==path)return;root.innerHTML=shell(`<div class="empty"><h3>Unable to load this page.</h3><p>${e(err.message)}</p><button class="btn ghost" data-action="retry">TRY AGAIN</button></div>`,'error')}}
 const modal=(title,body)=>{document.querySelector('.dialog-backdrop')?.remove();const wrapper=document.createElement('div');wrapper.className='dialog-backdrop';wrapper.innerHTML=`<div class="dialog" role="dialog" aria-modal="true" aria-label="${e(title)}"><div class="dialog-header"><button class="text-btn" data-action="close-modal" aria-label="Close dialog">✕</button></div><h2>${e(title)}</h2>${body}</div>`;document.body.append(wrapper);wrapper.querySelector('input,textarea,select,button')?.focus()}
 function modalForm(name,fields,action='SAVE'){modal(name,`<form data-form="${e(name.toLowerCase().replaceAll(' ','-'))}">${fields}<div class="form-actions"><button class="btn" type="submit">${e(action)} ↗</button><button class="btn ghost" data-action="close-modal" type="button">CANCEL</button></div><p class="notice" data-form-status role="status"></p></form>`)}
 const field=(label,name,value='',opts='')=>`<div class="field"><label for="dialog-${e(name)}">${e(label)}</label><input id="dialog-${e(name)}" name="${e(name)}" value="${e(value||'')}" ${opts}></div>`
-function currentId(){return route().startsWith('space/')?route().slice(6):null}
+function currentId(){return parseSpaceRoute(route())?.spaceId||null}
 function value(form,key){return form.elements.namedItem(key)?.value?.trim()||''}
 async function perform(fn,form){const button=form?.querySelector('button[type="submit"]');const status=form?.querySelector('[data-form-status]');if(button)button.disabled=true;if(status){status.classList.remove('error');status.textContent='Working…'}try{const result=await fn();document.querySelector('.dialog-backdrop')?.remove();return result}catch(err){if(status){status.textContent=err.message;status.classList.add('error')}else toast(err.message);return null}finally{if(button)button.disabled=false}}
 root.addEventListener('click',async ev=>{
@@ -160,6 +172,32 @@ root.addEventListener('click',async ev=>{
  if(action==='reset-demo'){if(confirm('Clear all local preview changes and restore sample Spaces?')){db.resetDemo();go('explore');toast('Preview reset')}return}
  if(action==='signout'){await db.signOut();go('explore');return}
  if(action==='view'){appState.view=target.dataset.view;render();return}
+ if(action==='copy-material-link'){
+  if(!id)return
+  try{
+   const url=db.materialPageUrl(id,target.dataset.id)
+   try{
+    if(!navigator.clipboard?.writeText)throw new Error('Clipboard unavailable')
+    await navigator.clipboard.writeText(url)
+    toast('Material link copied.')
+   }catch{
+    modal('Material link',`${field('LINK','source_link',url,'readonly')}<p class="micro">Select and copy this link. Private materials remain restricted to authorised members.</p>`)
+    document.querySelector('#dialog-source_link')?.select?.()
+   }
+  }catch(error){toast(error.message)}
+  return
+ }
+ if(action==='reference-material'){
+  if(!id)return
+  try{
+   const available=(await db.listSpaces('mine')).filter(s=>s.id!==id)
+   if(!available.length){toast('Create a Space in My Spaces before adding a reference.');return}
+   const options=available.map(s=>`<option value="${e(s.id)}">${e(s.title)}</option>`).join('')
+   modalForm('Reference material',`<p class="micro">REFERENCE TO PUBLIC SOURCE · THE ORIGINAL STAYS IN ITS SPACE</p><div class="field"><label for="reference-destination">DESTINATION SPACE</label><select name="destination" id="reference-destination" required>${options}</select></div><div class="field"><label for="reference-note">YOUR NOTE (OPTIONAL)</label><textarea name="note" id="reference-note" maxlength="1000"></textarea></div>`,'ADD REFERENCE')
+   document.querySelector('form[data-form="reference-material"]').dataset.materialId=target.dataset.id
+  }catch(error){toast(error.message)}
+  return
+ }
  if(action==='connect-space'){
   try{
    const available=await db.listLinkableSpaces(id)
@@ -175,7 +213,7 @@ root.addEventListener('click',async ev=>{
   return
  }
  if(action==='import-space'){
-  modalForm('Import Space',`<p class="micro">BASE SPACE JSON / V1 · IMPORTS AS A NEW PRIVATE SPACE</p><div class="field"><label for="base-import-file">SPACE JSON FILE</label><input id="base-import-file" name="file" type="file" accept=".json,application/json" required></div><p class="micro">Text, links and external images only. Native uploaded files require a future archive format.</p>`,'IMPORT')
+  modalForm('Import Space',`<p class="micro">BASE SPACE JSON / V1 · IMPORTS AS A NEW PRIVATE SPACE</p><div class="field"><label for="base-import-file">SPACE JSON FILE</label><input id="base-import-file" name="file" type="file" accept=".json,application/json" required></div><p class="micro">Text, links and external images only. Use RESTORE BACKUP for native images and PDFs.</p>`,'IMPORT')
   return
  }
  if(action==='restore-backup'){
@@ -305,6 +343,11 @@ document.addEventListener('submit',async ev=>{const form=ev.target.closest('[dat
  }
 
  if(kind==='add-material'){const type=value(form,'type');const url=value(form,'url');if(['link','image'].includes(type)&&!url){const status=form.querySelector('[data-form-status]');status.textContent='Enter a URL.';status.classList.add('error');return}if(['note','component','procedure'].includes(type)&&!value(form,'body')){const status=form.querySelector('[data-form-status]');status.textContent='Enter text.';status.classList.add('error');return}done=await perform(()=>db.addMaterial(id,{type,title:value(form,'title'),url:['note','component','procedure'].includes(type)?null:url,body:value(form,'body')||null}),form);if(done){toast('Material added');render()}}
+ if(kind==='reference-material'){
+  const destination=value(form,'destination')
+  done=await perform(()=>db.referenceMaterial(id,form.dataset.materialId,destination,value(form,'note')),form)
+  if(done){go('space/'+destination);toast('Source reference added.')}
+ }
  if(kind==='connect-space'){
    done=await perform(()=>db.connectSpace(id,value(form,'target_space'),value(form,'note')),form)
    if(done){toast('Spaces connected.');render()}
@@ -372,7 +415,7 @@ root.addEventListener('drop',async ev=>{
  }catch(error){toast(error.message)}
  finally{target.classList.remove('uploading')}
 })
-window.addEventListener('hashchange',()=>{appState.search='';appState.materialSearch='';appState.mobileNav=false;render()})
+window.addEventListener('hashchange',()=>{appState.search='';appState.materialSearch='';appState.mobileNav=false;if(parseSpaceRoute(route())?.materialId)appState.view='grid';render()})
 window.addEventListener('base-auth-changed',async()=>{await db.init();render()})
 window.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelector('.dialog-backdrop')?.remove()})
 await db.init();await render()

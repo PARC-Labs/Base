@@ -197,3 +197,10 @@ h1,h2,h3,p,figure{margin:0}.frame{display:grid;grid-template-rows:auto minmax(0,
 .material-controls [data-action="move-material"]:disabled{opacity:.25;cursor:default}
 .material-move-controls[hidden]{display:none}
 @media(max-width:480px){.material-controls{gap:14px 21px}.material-move-controls{gap:12px}}
+
+/* A material permalink identifies its precise position in a Space.
+   The emphasis is deliberately restrained: no full-width callout or overlay. */
+.material[id],.doc-item[id],.system-entry[id]{scroll-margin-top:36px}
+.material-focused{outline:1px solid var(--rule);outline-offset:10px}
+.material-focused:focus{outline-color:var(--ink)}
+@media(max-width:480px){.material-focused{outline-offset:6px}}
