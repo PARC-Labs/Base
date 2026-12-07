@@ -33,13 +33,22 @@ begin
  if private.base_media_delete_permitted(path) then
   raise exception 'In-use working media was deletable';
  end if;
+ if not private.base_media_read_permitted(path) then
+  raise exception 'Owner cannot read a material-backed uploaded object';
+ end if;
  delete from public.materials where id=media_id;
  if not private.base_media_delete_permitted(path) then
   raise exception 'Unreferenced failed upload could not be cleaned';
  end if;
+ if private.base_media_read_permitted(path) then
+  raise exception 'Unreferenced upload was readable';
+ end if;
  perform set_config('request.jwt.claim.sub',foreign_id::text,true);
  if private.base_media_delete_permitted(path) then
   raise exception 'Non-editor could delete another Space media';
+ end if;
+ if private.base_media_read_permitted(path) then
+  raise exception 'Non-reader could access another private Space';
  end if;
  perform set_config('request.jwt.claim.sub',owner_id::text,true);
  insert into public.materials(space_id,type,title,storage_path)
@@ -51,6 +60,19 @@ begin
  if private.base_media_delete_permitted(path) then
   raise exception 'Released media was deletable after removal from live Space';
  end if;
+ if not private.base_media_read_permitted(path) then
+  raise exception 'Owner lost access to archived media';
+ end if;
+ update public.spaces set visibility='public' where id=target_space;
+ perform set_config('request.jwt.claim.sub',foreign_id::text,true);
+ if not private.base_media_read_permitted(path) then
+  raise exception 'Published released media is not publicly readable';
+ end if;
+ if private.base_media_delete_permitted(path) then
+  raise exception 'Non-editor may delete publicly readable media';
+ end if;
+ perform set_config('request.jwt.claim.sub',owner_id::text,true);
+ update public.spaces set visibility='private' where id=target_space;
  if private.base_media_delete_permitted('bad-path') then
   raise exception 'Malformed object path was accepted';
  end if;
@@ -64,6 +86,14 @@ begin
  where schemaname='storage' and tablename='objects' and policyname='base_media_delete';
  if policy_text is null or position('base_media_delete_permitted' in policy_text)=0 then
   raise exception 'Storage DELETE policy does not call the protection helper';
+ end if;
+ select qual into policy_text from pg_policies
+ where schemaname='storage' and tablename='objects' and policyname='base_media_read';
+ if policy_text is null or position('base_media_read_permitted' in policy_text)=0 then
+  raise exception 'Storage SELECT policy does not require material references';
+ end if;
+ if has_function_privilege('anon','private.base_media_referenced(uuid,text)','EXECUTE') then
+  raise exception 'Internal reference lookup callable by anonymous role';
  end if;
 end;
 $$;
