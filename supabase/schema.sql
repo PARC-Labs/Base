@@ -303,6 +303,18 @@ create policy base_media_read on storage.objects
   and private.base_media_read_permitted(name)
  );
 
+-- Supabase Storage's delete route requires SELECT as well as DELETE.
+-- This additional SELECT is valid only during Storage DELETE operations, not
+-- for browsing, signing, downloading, or listing orphan uploads.
+drop policy if exists base_media_orphan_cleanup_select on storage.objects;
+create policy base_media_orphan_cleanup_select on storage.objects
+ for select to authenticated
+ using (
+  bucket_id='base-media'
+  and storage.allow_any_operation(array['object.delete','object.delete_many'])
+  and private.base_media_delete_permitted(name)
+ );
+
 drop policy if exists base_media_delete on storage.objects;
 create policy base_media_delete on storage.objects
  for delete to authenticated
