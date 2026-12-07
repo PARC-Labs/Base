@@ -10,6 +10,7 @@
 - Private/public Spaces, native image and PDF uploads, image URLs, links, notes, editable metadata and optional components and procedures.
 - Accessible manual material ordering in Grid and Document using **Up / Down** controls. The server swaps neighboring positions atomically under member and collaborator authorization; released versions remain immutable.
 - Connected Spaces: one-way links with automatically visible backlinks, original ownership preserved and privacy checked at both ends; in-Space material search in Grid and Document.
+- Material-level links and cross-Space references: copy a stable address for any saved material; reference a public source into an editable Space without duplicating the original. See [material reference guide](docs/material-references.md).
 - Free-tier private Supabase Storage bucket with Space-scoped file permissions, signed temporary viewing links and browser-local WebP compression.
 - Email-link sign-in: visitors can create a verified identity, but **only addresses preapproved by the institution receive active membership**. Others cannot access private Spaces.
 - Owner-authorised collaboration with existing active members (currently direct access grants, without acceptance or notifications).
