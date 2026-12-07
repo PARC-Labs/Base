@@ -13,7 +13,12 @@ test('media SELECT requires a live material or historical release reference',()=
  assert.match(migration,/private\.can_read_space\(v_space_id,actor\)/)
  assert.match(migration,/and private\.base_media_read_permitted\(name\)/)
  assert.match(migration,/for select to anon,authenticated/)
+ assert.match(migration,/create policy base_media_orphan_cleanup_select/)
+ assert.match(migration,/storage\.allow_any_operation\(array\['object\.delete','object\.delete_many'\]\)/)
+ assert.match(migration,/and private\.base_media_delete_permitted\(name\)/)
  assert.match(fixture,/Unreferenced upload was readable/)
+ assert.match(fixture,/Orphan file may be listed using the cleanup policy/)
+ assert.match(fixture,/Orphan cleanup may sign a download URL/)
  assert.match(fixture,/Published released media is not publicly readable/)
 })
 
