@@ -151,7 +151,7 @@ function signInPage(){
  if(user)return shell(`<article class="utility-document"><h1>ACCOUNT</h1><div class="utility-copy"><p>${e(user.email||'Demo account')}</p><p class="micro">${member?'ACTIVE':'PENDING APPROVAL'}</p>${!member?'<p><button class="text-btn" data-action="check-membership">CHECK STATUS ↗</button></p>':''}<div class="form-actions">${member?'<a class="text-btn" href="#mine">MY SPACES ↗</a>':''}${!demo?'<button class="text-btn" data-action="signout">SIGN OUT</button>':'<button class="text-btn" data-action="reset-demo">RESET</button>'}</div></div></article>`,'signin')
  return shell(`<article class="utility-document"><h1>SIGN IN</h1><div class="utility-copy">${db.authErrorMessage()?`<p class="notice error" role="alert">${e(db.authErrorMessage())}</p>`:''}<form data-form="signin"><div class="field"><label for="signin-email">EMAIL</label><input id="signin-email" type="email" name="email" autocomplete="email" placeholder="Email address" required></div><button class="text-btn" type="submit">SEND LINK ↗</button><p class="notice" data-form-status role="status"></p></form></div></article>`,'signin')
 }
-async function render(){const path=route(),sequence=++renderSequence;try{let html;if(path==='intro')html=introPage();else if(path==='example')html=examplePage();else if(path.startsWith('space/')){const match=parseSpaceRoute(path);html=match?await spacePage(match.spaceId,match.materialId):shell('<section class="form-layout"><h1>SPACE UNAVAILABLE</h1></section>','space')};else if(path==='explore')html=await explore();else if(path==='mine')html=await mine();else if(path==='new')html=newPage();else if(path==='about')html=aboutPage();else if(path==='apply')html=applyPage();else if(path==='early-access')html=earlyAccessPage();else if(path==='privacy')html=privacyPage();else if(path==='signin')html=signInPage();else html=await explore();if(sequence===renderSequence&&route()===path){root.innerHTML=html;const focusId=parseSpaceRoute(path)?.materialId;if(focusId)document.getElementById('material-'+focusId)?.scrollIntoView?.({block:'center'});document.title=(path==='intro'?'Research workspace':path==='example'?'Example Space':path==='explore'?'Explore':path.startsWith('space/')?'Space':path==='mine'?'My Spaces':'Base')+' — Base'}}catch(err){if(sequence!==renderSequence||route()!==path)return;root.innerHTML=shell(`<div class="empty"><h3>Unable to load this page.</h3><p>${e(err.message)}</p><button class="btn ghost" data-action="retry">TRY AGAIN</button></div>`,'error')}}
+async function render(){const path=route(),sequence=++renderSequence;try{let html;if(path==='intro')html=introPage();else if(path==='example')html=examplePage();else if(path.startsWith('space/')){const match=parseSpaceRoute(path);html=match?await spacePage(match.spaceId,match.materialId):shell('<section class="form-layout"><h1>SPACE UNAVAILABLE</h1></section>','space')}else if(path==='explore')html=await explore();else if(path==='mine')html=await mine();else if(path==='new')html=newPage();else if(path==='about')html=aboutPage();else if(path==='apply')html=applyPage();else if(path==='early-access')html=earlyAccessPage();else if(path==='privacy')html=privacyPage();else if(path==='signin')html=signInPage();else html=await explore();if(sequence===renderSequence&&route()===path){root.innerHTML=html;const focusId=parseSpaceRoute(path)?.materialId;if(focusId)document.getElementById('material-'+focusId)?.scrollIntoView?.({block:'center'});document.title=(path==='intro'?'Research workspace':path==='example'?'Example Space':path==='explore'?'Explore':path.startsWith('space/')?'Space':path==='mine'?'My Spaces':'Base')+' — Base'}}catch(err){if(sequence!==renderSequence||route()!==path)return;root.innerHTML=shell(`<div class="empty"><h3>Unable to load this page.</h3><p>${e(err.message)}</p><button class="btn ghost" data-action="retry">TRY AGAIN</button></div>`,'error')}}
 const modal=(title,body)=>{document.querySelector('.dialog-backdrop')?.remove();const wrapper=document.createElement('div');wrapper.className='dialog-backdrop';wrapper.innerHTML=`<div class="dialog" role="dialog" aria-modal="true" aria-label="${e(title)}"><div class="dialog-header"><button class="text-btn" data-action="close-modal" aria-label="Close dialog">✕</button></div><h2>${e(title)}</h2>${body}</div>`;document.body.append(wrapper);wrapper.querySelector('input,textarea,select,button')?.focus()}
 function modalForm(name,fields,action='SAVE'){modal(name,`<form data-form="${e(name.toLowerCase().replaceAll(' ','-'))}">${fields}<div class="form-actions"><button class="btn" type="submit">${e(action)} ↗</button><button class="btn ghost" data-action="close-modal" type="button">CANCEL</button></div><p class="notice" data-form-status role="status"></p></form>`)}
 const field=(label,name,value='',opts='')=>`<div class="field"><label for="dialog-${e(name)}">${e(label)}</label><input id="dialog-${e(name)}" name="${e(name)}" value="${e(value||'')}" ${opts}></div>`
@@ -168,6 +168,32 @@ root.addEventListener('click',async ev=>{
  if(action==='reset-demo'){if(confirm('Clear all local preview changes and restore sample Spaces?')){db.resetDemo();go('explore');toast('Preview reset')}return}
  if(action==='signout'){await db.signOut();go('explore');return}
  if(action==='view'){appState.view=target.dataset.view;render();return}
+ if(action==='copy-material-link'){
+  if(!id)return
+  try{
+   const url=db.materialPageUrl(id,target.dataset.id)
+   try{
+    if(!navigator.clipboard?.writeText)throw new Error('Clipboard unavailable')
+    await navigator.clipboard.writeText(url)
+    toast('Material link copied.')
+   }catch{
+    modal('Material link',`${field('LINK','source_link',url,'readonly')}<p class="micro">Select and copy this link. Private materials remain restricted to authorised members.</p>`)
+    document.querySelector('#dialog-source_link')?.select?.()
+   }
+  }catch(error){toast(error.message)}
+  return
+ }
+ if(action==='reference-material'){
+  if(!id)return
+  try{
+   const available=(await db.listSpaces('mine')).filter(s=>s.id!==id)
+   if(!available.length){toast('Create a Space in My Spaces before adding a reference.');return}
+   const options=available.map(s=>`<option value="${e(s.id)}">${e(s.title)}</option>`).join('')
+   modalForm('Reference material',`<p class="micro">REFERENCE TO PUBLIC SOURCE · THE ORIGINAL STAYS IN ITS SPACE</p><div class="field"><label for="reference-destination">DESTINATION SPACE</label><select name="destination" id="reference-destination" required>${options}</select></div><div class="field"><label for="reference-note">YOUR NOTE (OPTIONAL)</label><textarea name="note" id="reference-note" maxlength="1000"></textarea></div>`,'ADD REFERENCE')
+   document.querySelector('form[data-form="reference-material"]').dataset.materialId=target.dataset.id
+  }catch(error){toast(error.message)}
+  return
+ }
  if(action==='connect-space'){
   try{
    const available=await db.listLinkableSpaces(id)
@@ -313,6 +339,11 @@ document.addEventListener('submit',async ev=>{const form=ev.target.closest('[dat
  }
 
  if(kind==='add-material'){const type=value(form,'type');const url=value(form,'url');if(['link','image'].includes(type)&&!url){const status=form.querySelector('[data-form-status]');status.textContent='Enter a URL.';status.classList.add('error');return}if(['note','component','procedure'].includes(type)&&!value(form,'body')){const status=form.querySelector('[data-form-status]');status.textContent='Enter text.';status.classList.add('error');return}done=await perform(()=>db.addMaterial(id,{type,title:value(form,'title'),url:['note','component','procedure'].includes(type)?null:url,body:value(form,'body')||null}),form);if(done){toast('Material added');render()}}
+ if(kind==='reference-material'){
+  const destination=value(form,'destination')
+  done=await perform(()=>db.referenceMaterial(id,form.dataset.materialId,destination,value(form,'note')),form)
+  if(done){go('space/'+destination);toast('Source reference added.')}
+ }
  if(kind==='connect-space'){
    done=await perform(()=>db.connectSpace(id,value(form,'target_space'),value(form,'note')),form)
    if(done){toast('Spaces connected.');render()}
