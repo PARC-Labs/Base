@@ -142,6 +142,49 @@ try{
  await cdp.until(`document.querySelector('.doc-item h3')?.textContent==='Second observation'`,'same order in Document')
  console.log('PASS: material reorder is preserved across Grid and Document')
 
+ // Individual materials can be linked and referenced without copying the
+ // underlying source. New links deep-load their exact material, not the top.
+ const permalink=await cdp.eval(`(async()=>{
+  const db=await import('./src/store.js')
+  window.__sourceSpace=location.hash
+  window.__sourceMaterial=document.querySelector('.doc-item').id.slice(9)
+  window.__sourceLink=db.materialPageUrl(location.hash.slice(7),window.__sourceMaterial)
+  return window.__sourceLink
+ })()`)
+ assert.match(permalink,/\/material\/[0-9a-f-]{36}$/)
+ await cdp.eval(`location.hash='#new'`)
+ await cdp.until(`!!document.querySelector('form[data-form="new"]')`,'destination Space form')
+ await cdp.eval(`(()=>{
+  const form=document.querySelector('form[data-form="new"]')
+  form.elements.namedItem('title').value='Independent reference study'
+  form.elements.namedItem('visibility').value='private'
+  form.requestSubmit()
+ })()`)
+ await cdp.until(`document.querySelector('.space-title')?.textContent==='Independent reference study'`,'destination Space created')
+ await cdp.eval(`window.__destinationSpace=location.hash.slice(7);location.hash=window.__sourceLink.split('#')[1]?'#'+window.__sourceLink.split('#')[1]:'#invalid'`)
+ await cdp.until(`document.querySelector('.material-focused h3')?.textContent==='Second observation'`,'linked material highlighted')
+ await cdp.eval(`document.querySelector('.material-focused [data-action="reference-material"]').click()`)
+ await cdp.until(`!!document.querySelector('form[data-form="reference-material"]')`,'reference picker')
+ await cdp.eval(`(()=>{
+  const form=document.querySelector('form[data-form="reference-material"]')
+  form.elements.namedItem('destination').value=window.__destinationSpace
+  form.elements.namedItem('note').value='Independent interpretation of the observation.'
+  form.requestSubmit()
+ })()`)
+ await cdp.until(`location.hash==='#space/'+window.__destinationSpace &&
+   document.querySelector('.material h3')?.textContent==='Second observation'`,'reference saved in destination')
+ const referenceChecked=await cdp.eval(`(()=>{
+  const link=document.querySelector('.material .source-link')
+  const text=document.querySelector('.material p')?.textContent
+  return link?.href===window.__sourceLink&&text?.includes('Independent interpretation')&&
+   text.includes('Referenced from Chromium integration study')&&
+   !document.querySelector('[data-action="reference-material"]')
+ })()`)
+ assert.equal(referenceChecked,true,'Private destination should contain source attribution, link and no public reference action')
+ console.log('PASS: public material permalink and cross-Space reference with attribution and no copying')
+ await cdp.eval(`location.hash=window.__sourceSpace`)
+ await cdp.until(`document.querySelector('.space-title')?.textContent==='Chromium integration study'`,'return to original source')
+
  await cdp.eval(`document.querySelector('[data-action="connect-space"]').click()`)
  await cdp.until(`!!document.querySelector('form[data-form="connect-space"]')`,'connected Space modal')
  await cdp.eval(`(()=>{
