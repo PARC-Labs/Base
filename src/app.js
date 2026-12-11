@@ -120,6 +120,7 @@ function operationView(logs,releases,editable){
 async function spacePage(spaceId,focusId=null){
  const s=await db.getSpace(spaceId)
  if(!s)return shell('<section class="form-layout"><h1 class="screen-label">SPACE UNAVAILABLE</h1><a href="#explore">EXPLORE ↗</a></section>','space')
+ if(focusId&&!s.materials.some(m=>m.id===focusId))return shell(`<section class="form-layout"><h1 class="screen-label">Material unavailable</h1><p class="notice">This material is no longer available in this Space.</p><a class="text-btn" href="#space/${e(s.id)}">Open Space ↗</a></section>`,'space')
  const {member,user}=db.me()
  const owner=!!member&&!!user&&s.owner_id===user.id,editable=!!member&&s.can_edit
  const context={focusId,share:true,reference:!!member&&s.visibility==='public'}
