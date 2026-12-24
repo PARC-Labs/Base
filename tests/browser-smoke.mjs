@@ -198,6 +198,57 @@ try{
  await cdp.eval(`window.confirm=()=>true;document.querySelector('[data-action="release"]').click()`)
  await cdp.until(`!!document.querySelector('[data-action="fork"]')`,'created release')
  console.log('PASS: create immutable release')
+ await cdp.eval(`(async()=>{
+  const db=await import('./src/store.js')
+  const id=location.hash.slice(7)
+  window.__releaseHash=document.querySelector('.release-row a').hash
+  await db.updateSpace(id,{title:'Working revision',summary:'New summary'})
+  await db.updateMaterial(id,window.__sourceMaterial,{title:'Working note',body:'New working body'})
+  await db.moveMaterial(id,window.__sourceMaterial,'down')
+  document.querySelector('.release-row a').click()
+ })()`)
+ await cdp.until(`document.querySelector('.release-view .space-title')?.textContent==='Chromium integration study'`,'saved release title')
+ assert.equal(await cdp.eval(`document.querySelector('.release-view .space-summary').textContent`),'Temporary integration test research')
+ assert.deepEqual(await cdp.eval(`Array.from(document.querySelectorAll('.release-view .doc-item'),item=>[
+  item.querySelector('h3').textContent,item.querySelector('p').textContent
+ ])`),[
+  ['Second observation','Should become first.'],
+  ['Browser-tested observation','Observation edited and persisted without a replacement object.']
+ ])
+ assert.equal(await cdp.eval(`!!document.querySelector('button,form,[data-action],[data-media-dropzone],[contenteditable]')`),false)
+ assert.doesNotMatch(await cdp.eval('document.body.textContent'),/Working revision|New working body|New summary/)
+ await cdp.eval(`document.querySelector('.site-header a[href^="#space/"]').click()`)
+ await cdp.until(`document.querySelector('.space-title')?.textContent==='Working revision'&&
+  document.querySelector('.material h3')?.textContent==='Browser-tested observation'`,'back to changed live Space')
+ for(const hash of [
+  `window.__sourceSpace+'/release/'+crypto.randomUUID()`,
+  `'#space/'+window.__destinationSpace+'/release/'+window.__releaseHash.split('/').pop()`,
+  `window.__releaseHash+'&select=*'`
+ ]){
+  await cdp.eval(`location.hash=${hash}`)
+  await cdp.until(`document.querySelector('.release-view h1')?.textContent==='RELEASE UNAVAILABLE'`,'unavailable release')
+  assert.equal(await cdp.eval(`document.querySelectorAll('.doc-item,[data-action]').length`),0)
+  await cdp.eval(`location.hash=window.__sourceSpace`)
+  await cdp.until(`!!document.querySelector('[data-action="fork"]')`,'return to Space releases')
+ }
+ await cdp.eval(`(async()=>{
+  const db=await import('./src/store.js')
+  const space=await db.createSpace({title:'Media study',visibility:'private'})
+  await db.addMaterial(space.id,{type:'image',title:'<img src=x onerror=alert(1)>',url:null,storage_path:'private/path.webp'})
+  await db.addMaterial(space.id,{type:'file',title:'Native PDF',url:null,storage_path:'private/path.pdf'})
+  await db.addMaterial(space.id,{type:'link',title:'Unsafe',url:'javascript:alert(1)'})
+  await db.addMaterial(space.id,{type:'image',title:'Signed',url:'https://example.org/storage/v1/object/sign/base-media/private/path.webp?token=secret'})
+  const release=await db.releaseSpace(space.id)
+  location.hash='#space/'+space.id+'/release/'+release.id
+ })()`)
+ await cdp.until(`document.querySelector('.release-view .space-title')?.textContent==='Media study'`,'media release')
+ assert.equal(await cdp.eval(`document.querySelectorAll('.release-view img,.release-view a').length`),0)
+ assert.equal(await cdp.eval(`document.querySelector('.doc-item h3').textContent`),'<img src=x onerror=alert(1)>')
+ assert.equal(await cdp.eval(`document.querySelectorAll('.doc-item p.micro').length`),3)
+ assert.doesNotMatch(await cdp.eval(`document.querySelector('.release-view').innerHTML`),/private\/path|token=|javascript:/)
+ await cdp.eval(`location.hash=window.__sourceSpace`)
+ await cdp.until(`!!document.querySelector('[data-action="fork"]')`,'original release fork action')
+ console.log('PASS: read-only release, saved order, scoped navigation and safe media')
  await cdp.eval(`document.querySelector('[data-action="fork"]').click()`)
  await cdp.until(`document.querySelector('.space-title')?.textContent?.includes('— fork')`,'forked Space')
  assert.match(await cdp.eval('document.body.textContent'),/PRIVATE/)

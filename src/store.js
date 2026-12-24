@@ -656,6 +656,49 @@ export async function addUploadedMaterial(spaceId,file,values={}){
 }
 export async function removeMaterial(materialId){ensureMember();if(!live){const d=readDemo();d.materials=d.materials.filter(m=>m.id!==materialId);saveDemo();return}const deleted=await rest('materials',`id=eq.${encodeURIComponent(materialId)}&select=id`,{method:'DELETE',prefer:'return=representation'});if(!deleted?.length)throw new Error('Material no longer exists or you cannot remove it.')}
 export async function listReleases(spaceId){if(!live)return readDemo().releases.filter(x=>x.space_id===spaceId).sort((a,b)=>b.version-a.version);return rest('releases',`select=id,space_id,version,created_at&space_id=eq.${encodeURIComponent(spaceId)}&order=version.desc`)}
+function releaseSource(m){
+ if(m.storage_path||!['link','image'].includes(m.type)||typeof m.url!=='string')return null
+ if(!live&&m.type==='image'&&/^assets\/study-[1-4]\.svg$/.test(m.url))return m.url
+ if(!/^https:\/\//i.test(m.url)||/[\s\\\u0000-\u001f\u007f]/.test(m.url))return null
+ try{
+  const url=new URL(m.url)
+  if(url.username||url.password)return null
+  const decoded=decodeURIComponent(url.pathname+url.search+url.hash)
+  if(/\/storage\/v1\/|\/base-media\/|[?&#](?:access_token|refresh_token|token|signature|x-amz-signature)=/i.test(decoded))return null
+  return url.href
+ }catch{return null}
+}
+export async function getRelease(spaceId,releaseId){
+ if(![spaceId,releaseId].every(value=>typeof value==='string'&&UUID.test(value)))return null
+ spaceId=spaceId.toLowerCase()
+ releaseId=releaseId.toLowerCase()
+ try{
+  let row
+  if(live){
+   // releases_read checks current Space access for the requesting identity.
+   const rows=await rest('releases',
+    `select=id,space_id,version,created_at,snapshot&space_id=eq.${encodeURIComponent(spaceId)}&id=eq.${encodeURIComponent(releaseId)}&limit=1`)
+   row=rows?.[0]
+  }else{
+   const d=readDemo(),space=d.spaces.find(s=>s.id===spaceId)
+   if(!space)return null
+   if(space.visibility!=='public'&&!(space.visibility==='private'&&d.member&&d.user?.id&&space.owner_id===d.user.id))return null
+   row=d.releases.find(r=>r.id===releaseId&&r.space_id===spaceId)
+  }
+  if(row?.id!==releaseId||row.space_id!==spaceId)return null
+  const s=row.snapshot
+  if(typeof s?.title!=='string'||(s.summary!=null&&typeof s.summary!=='string')||
+     !Array.isArray(s.materials)||!Number.isInteger(row.version)||row.version<1)return null
+  const materials=[]
+  for(const m of s.materials){
+   if(!['note','link','image','file','component','procedure'].includes(m?.type)||
+      typeof m.title!=='string'||(m.body!=null&&typeof m.body!=='string'))return null
+   materials.push({type:m.type,title:m.title,body:m.body??null,url:releaseSource(m)})
+  }
+  return {id:releaseId,space_id:spaceId,version:row.version,created_at:row.created_at,
+   snapshot:{title:s.title,summary:s.summary??'',materials}}
+ }catch{return null}
+}
 export async function releaseSpace(spaceId){ensureMember();if(!live){const d=readDemo();const s=d.spaces.find(x=>x.id===spaceId);if(!s)throw new Error('Unknown Space');const previous=d.releases.filter(x=>x.space_id===spaceId);const release={id:id(),space_id:spaceId,version:previous.length+1,created_at:now(),snapshot:{title:s.title,summary:s.summary,cover_url:s.cover_url,author_name:s.author_name,materials:d.materials.filter(m=>m.space_id===spaceId).sort((a,b)=>a.position-b.position||a.id.localeCompare(b.id)).map(m=>({type:m.type,title:m.title,url:m.url,body:m.body}))}};d.releases.push(release);saveDemo();return release}
  return rpc('release_space',{target_space_id:spaceId})}
 export async function forkRelease(releaseId){ensureMember();if(!live){const d=readDemo();const r=d.releases.find(x=>x.id===releaseId);if(!r)throw new Error('Release not found');const src=d.spaces.find(x=>x.id===r.space_id);if(src?.visibility!=='public')throw new Error('Only public releases can be forked');const s={id:id(),owner_id:d.user.id,author_name:d.user.name,title:r.snapshot.title+' — fork',summary:r.snapshot.summary,cover_url:r.snapshot.cover_url,visibility:'private',parent_release_id:releaseId,updated_at:now()};d.spaces.unshift(s);r.snapshot.materials.forEach((m,i)=>d.materials.push({id:id(),space_id:s.id,...m,position:i+1,created_at:now()}));saveDemo();return s.id}
