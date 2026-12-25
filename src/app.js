@@ -14,6 +14,7 @@ const route=()=>location.hash.replace(/^#/,'')||(db.isLive?'intro':'explore')
 const uuidSource='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 const spaceRoutePattern=new RegExp('^space/('+uuidSource+')(?:/material/('+uuidSource+'))?$','i')
 const releaseRoutePattern=new RegExp('^space/('+uuidSource+')/release/('+uuidSource+')$','i')
+const compareRoutePattern=new RegExp('^space/('+uuidSource+')/compare/('+uuidSource+')/('+uuidSource+')$','i')
 const parseSpaceRoute=path=>{
  const match=spaceRoutePattern.exec(path)
  return match?{spaceId:match[1],materialId:match[2]||null}:null
@@ -125,12 +126,36 @@ function releaseMaterial(m){
  const missing=!url&&['image','file'].includes(m.type)?'<p class="micro">MEDIA UNAVAILABLE</p>':''
  return `<article class="doc-item">${image}<div class="material-kind">${e(m.type.toUpperCase())}</div><h3>${e(m.title)}</h3>${m.body?`<p>${e(m.body)}</p>`:''}${source}${missing}</article>`
 }
+function comparisonHtml({releases,pair}){
+ const picker=(name,label,selected)=>`<div class="field"><label for="compare-${name}">${label}</label>
+  <select id="compare-${name}" name="${name}" required>${releases.map(r=>`<option value="${e(r.id)}"${r.id===selected.id?' selected':''}>v${e(r.version)} · ${e(shortDate(r.created_at))}</option>`).join('')}</select></div>`
+ const column=({version,created_at,snapshot})=>`<section class="comparison-column">
+  <p class="eyebrow">RELEASE v${e(version)} · ${e(shortDate(created_at))}</p>
+  <h2 class="space-title">${e(snapshot.title)}</h2>
+  ${snapshot.summary?`<p class="space-summary">${e(snapshot.summary)}</p>`:''}
+  ${snapshot.materials.length?`<ol>${snapshot.materials.map(m=>`<li><article class="doc-item">
+   <div class="material-kind">${e(m.type.toUpperCase())}</div><h3>${e(m.title)}</h3>${m.body?`<p>${e(m.body)}</p>`:''}
+  </article></li>`).join('')}</ol>`:'<p class="micro">No materials in this release.</p>'}
+ </section>`
+ return `<section class="collection-page"><h1 class="screen-label">COMPARE RELEASES · READ ONLY</h1>
+  <form class="comparison-picker" data-form="compare">
+   ${picker('first','FIRST RELEASE',pair[0])}${picker('second','SECOND RELEASE',pair[1])}
+   <button class="text-btn" type="submit">COMPARE ↗</button>
+  </form>
+  <div class="comparison">${pair.map(column).join('')}</div>
+ </section>`
+}
 async function releasePage(path){
  const match=releaseRoutePattern.exec(path)
- const spaceId=match?.[1].toLowerCase()
+ const comparison=compareRoutePattern.exec(path)
+ const spaceId=(match||comparison)?.[1].toLowerCase()
  const release=match?await db.getRelease(spaceId,match[2].toLowerCase()):null
  const back=spaceId?`<a class="text-btn" href="#space/${e(spaceId)}">← BACK TO LIVE SPACE</a>`:'<a class="text-btn" href="#explore">← EXPLORE</a>'
  let content='<section class="form-layout"><h1 class="screen-label">RELEASE UNAVAILABLE</h1></section>'
+ if(comparison){
+  const result=await db.getReleaseComparison(spaceId,comparison[2],comparison[3])
+  if(result)content=comparisonHtml(result)
+ }
  if(release){
   const {snapshot,version,created_at}=release
   content=`<section class="space-hero">
@@ -157,7 +182,9 @@ async function spacePage(spaceId,focusId=null){
  const logs=appState.view==='operate'?await db.listOperationLogs(s.id):[]
  const matching=s.materials.filter(m=>[m.title,m.body,m.type,m.url].filter(Boolean).join(' ').toLowerCase().includes(appState.materialSearch))
  const materialView=`<div class="material-searchbar" ${s.materials.length>6?'':'hidden'}><label for="material-search" class="visually-hidden">Search materials</label><input id="material-search" type="search" placeholder="SEARCH MATERIAL" value="${e(appState.materialSearch)}" aria-label="Search material in this Space"><span class="micro" id="material-search-count">${matching.length} / ${s.materials.length}</span></div><div class="${appState.view==='grid'?'materials':'document-view'}" ${editable?'data-media-dropzone="true"':''}>${s.materials.length?s.materials.map((m,i)=>materialHtml(m,appState.view,editable,i,s.materials.length,context)).join(''):editable?'<div class="space-start"><p>Start with a note, source or file from your project.</p><div class="space-start-actions"><button class="text-btn" data-action="add-material" data-kind="note">+ NOTE</button><button class="text-btn" data-action="add-material" data-kind="link">+ LINK</button><button class="text-btn" data-action="upload-media">+ UPLOAD</button></div></div>':'<p class="micro">No materials in this Space yet.</p>'}</div><p class="micro material-no-results" id="material-no-results" ${!appState.materialSearch||matching.length?'hidden':''}>No matching material.</p>`
- const body=appState.view==='build'?buildView(s,editable,context):appState.view==='operate'?operationView(logs,releases,editable):materialView
+ const compare=releases.length>=2&&releases[0].id!==releases[1].id
+  ?`<a class="small-link compare-link" href="#space/${e(s.id)}/compare/${e(releases[1].id)}/${e(releases[0].id)}">COMPARE RELEASES ↗</a>`:''
+ const body=compare+(appState.view==='build'?buildView(s,editable,context):appState.view==='operate'?operationView(logs,releases,editable):materialView)
  const hasSide=owner||releases.length>0
  const publicJsonUrl=db.isLive&&s.visibility==='public'&&!s.materials.some(m=>m.storage_path)?db.publicSpaceDocumentUrl(s.id):null
  return shell(`<section class="space-hero"><h1 class="space-title">${e(s.title)}</h1>${s.summary?`<p class="space-summary">${e(s.summary)}</p>`:''}<div class="space-meta"><span>${e(s.visibility.toUpperCase())}</span><span>${s.materials.length} MATERIAL${s.materials.length===1?'':'S'}</span>${s.parent_release_id?'<span>FORK</span>':''}</div></section><nav class="tabbar" aria-label="Space views"><button class="tab ${appState.view==='grid'?'active':''}" data-action="view" data-view="grid">GRID</button><button class="tab ${appState.view==='doc'?'active':''}" data-action="view" data-view="doc">DOCUMENT</button><button class="tab ${appState.view==='build'?'active':''}" data-action="view" data-view="build">BUILD</button><button class="tab ${appState.view==='operate'?'active':''}" data-action="view" data-view="operate">OPERATE</button><span class="spacer"></span>${editable?'<button class="text-btn" data-action="upload-media">+ UPLOAD</button><button class="text-btn" data-action="add-material">+ ADD</button>':''}${publicJsonUrl?`<a class="text-btn" href="${e(publicJsonUrl)}" target="_blank" rel="noopener noreferrer">OPEN JSON ↗</a>`:''}<button class="text-btn" data-action="export-space">EXPORT JSON ↓</button>${editable?'<button class="text-btn" data-action="backup-space">BACKUP ZIP ↓</button>':''}<button class="text-btn" data-action="copy-link">SHARE ↗</button></nav><div class="split ${hasSide?'':'split-full'}"><section>${body}${connectedSpacesHtml(connections,editable)}</section>${hasSide?`<aside class="aside"><div class="space-actions">${owner?'<button class="text-btn" data-action="edit-space">EDIT</button><button class="text-btn" data-action="invite">INVITE</button>':''}</div>${owner?`<div class="releases"><div class="section-head"><h3>COLLABORATORS</h3></div>${collaborators.length?collaborators.map(c=>`<div class="release-row"><span>${e(c.email)}</span><button class="text-btn small-link" data-action="revoke-collaborator" data-email="${e(c.email)}">REVOKE</button></div>`).join(''):'<p class="micro">No collaborators yet.</p>'}</div>`:''}${owner||releases.length?`<div class="releases"><div class="section-head"><h3>RELEASES</h3>${owner?'<button class="text-btn" data-action="release">+ RELEASE</button>':''}</div>${releases.map(r=>`<div class="release-row"><a class="small-link" href="#space/${e(s.id)}/release/${e(r.id)}">v${e(r.version)} · ${shortDate(r.created_at)}</a>${s.visibility==='public'&&member?`<button class="text-btn" data-action="fork" data-release="${e(r.id)}">FORK ↗</button>`:''}</div>`).join('')}</div>`:''}</aside>`:''}</div>`,'space')
@@ -187,13 +214,13 @@ function signInPage(){
 }
 async function render(){
  const path=route(),sequence=++renderSequence
- if(/^space\/[^/]*\/release(?:\/|$)/i.test(path)){
+ if(/^space\/[^/]*\/(?:release|compare)(?:\/|$)/i.test(path)){
   document.querySelector('.dialog-backdrop')?.remove()
   root.replaceChildren()
   const html=await releasePage(path)
   if(sequence!==renderSequence||route()!==path)return
   root.innerHTML=html
-  document.title='Release — Base'
+  document.title=compareRoutePattern.test(path)?'Compare releases — Base':'Release — Base'
   return
  }
  try{let html;if(path==='intro')html=introPage();else if(path==='example')html=examplePage();else if(path.startsWith('space/')){const match=parseSpaceRoute(path);html=match?await spacePage(match.spaceId,match.materialId):shell('<section class="form-layout"><h1>SPACE UNAVAILABLE</h1></section>','space')}else if(path==='explore')html=await explore();else if(path==='mine')html=await mine();else if(path==='new')html=newPage();else if(path==='about')html=aboutPage();else if(path==='apply')html=applyPage();else if(path==='early-access')html=earlyAccessPage();else if(path==='privacy')html=privacyPage();else if(path==='signin')html=signInPage();else html=await explore();if(sequence===renderSequence&&route()===path){root.innerHTML=html;const focusId=parseSpaceRoute(path)?.materialId;if(focusId)document.getElementById('material-'+focusId)?.scrollIntoView?.({block:'center'});document.title=(path==='intro'?'Research workspace':path==='example'?'Example Space':path==='explore'?'Explore':path.startsWith('space/')?'Space':path==='mine'?'My Spaces':'Base')+' — Base'}}catch(err){if(sequence!==renderSequence||route()!==path)return;root.innerHTML=shell(`<div class="empty"><h3>Unable to load this page.</h3><p>${e(err.message)}</p><button class="btn ghost" data-action="retry">TRY AGAIN</button></div>`,'error')}
@@ -364,7 +391,21 @@ root.addEventListener('input',ev=>{
   }).catch(()=>{})
  }
 })
+root.addEventListener('change',ev=>{
+ const form=ev.target.closest('form[data-form="compare"]')
+ if(!form)return
+ const second=form.elements.namedItem('second')
+ second.setCustomValidity(value(form,'first')===second.value?'Choose two different releases.':'')
+})
 document.addEventListener('submit',async ev=>{const form=ev.target.closest('[data-form]');if(!form)return;ev.preventDefault();const kind=form.dataset.form;const id=currentId();let done=null;
+ if(kind==='compare'){
+  const match=compareRoutePattern.exec(route())
+  const first=value(form,'first'),second=value(form,'second')
+  if(!match||first===second)return
+  const path=`space/${match[1]}/compare/${first}/${second}`
+  if(compareRoutePattern.test(path))go(path)
+  return
+ }
  if(kind==='new'){done=await perform(()=>db.createSpace({title:value(form,'title'),summary:value(form,'summary'),visibility:value(form,'visibility')}),form);if(done)go('space/'+done.id)}
  if(kind==='restore-backup'){
   done=await perform(async()=>{
@@ -458,6 +499,10 @@ root.addEventListener('drop',async ev=>{
  finally{target.classList.remove('uploading')}
 })
 window.addEventListener('hashchange',()=>{appState.search='';appState.materialSearch='';appState.mobileNav=false;if(parseSpaceRoute(route())?.materialId)appState.view='grid';render()})
-window.addEventListener('base-auth-changed',async()=>{await db.init();render()})
+window.addEventListener('base-auth-changed',async()=>{
+ if(/^space\/[^/]*\/compare(?:\/|$)/i.test(route())){renderSequence++;root.replaceChildren()}
+ await db.init()
+ render()
+})
 window.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelector('.dialog-backdrop')?.remove()})
 await db.init();await render()

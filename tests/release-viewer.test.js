@@ -41,6 +41,35 @@ test('release reads preserve saved content, order and current preview access',as
  assert.ok(await read())
 })
 
+test('comparison preserves requested snapshot order and requires access to both releases',async()=>{
+ db.resetDemo()
+ const space=await db.createSpace({title:'First',summary:'One',visibility:'private'})
+ const other=await db.createSpace({title:'Other',visibility:'public'})
+ const foreign=await db.releaseSpace(other.id)
+ await db.addMaterial(space.id,{type:'note',title:'A',body:'Saved'})
+ const b=await db.addMaterial(space.id,{type:'note',title:'B',body:'Saved'})
+ const first=await db.releaseSpace(space.id)
+ await db.updateSpace(space.id,{title:'Second',summary:'Two'})
+ await db.moveMaterial(space.id,b.id,'up')
+ const second=await db.releaseSpace(space.id)
+ await db.updateSpace(space.id,{title:'Live',summary:'Three'})
+ await db.removeMaterial(b.id)
+ const third=await db.releaseSpace(space.id)
+ const compare=(a,b)=>db.getReleaseComparison(space.id,a,b)
+ const result=await compare(second.id,first.id)
+ assert.deepEqual(result.pair.map(({snapshot:s})=>[s.title,s.summary,s.materials.map(m=>m.title)]),
+  [['Second','Two',['B','A']],['First','One',['A','B']]])
+ assert.deepEqual(result.releases.map(r=>r.id),[third.id,second.id,first.id])
+ assert.equal(result.releases.some(r=>'snapshot' in r),false)
+ assert.equal(await compare(first.id,first.id.toUpperCase()),null)
+ assert.equal(await compare(first.id,foreign.id),null)
+ assert.equal(await compare(other.id,second.id),null)
+ second.snapshot.materials=[null]
+ assert.equal(await compare(first.id,second.id),null)
+ await db.updateSpace(space.id,{owner_id:other.id})
+ assert.equal(await compare(first.id,third.id),null)
+})
+
 test('release projection drops native locations, credentials and unsafe sources',async()=>{
  db.resetDemo()
  const space=await db.createSpace({title:'Sources',visibility:'public'})
@@ -95,6 +124,37 @@ test('live detail uses both equality filters, rejects injection and respects RLS
  status=403
  rows={message:'private backend detail'}
  assert.equal(await db.getRelease(s,r),null)
+ const t='33333333-3333-4333-8333-333333333333'
+ const next={...row,id:t,version:2,snapshot:{title:'Second',materials:[
+  {type:'image',title:'Native',storage_path:'private/path',asset_url:'https://example.org/?token=secret'}
+ ]}}
+ const metadata=[next,row].map(({id,space_id,version,created_at})=>({id,space_id,version,created_at}))
+ let listed=metadata,detail=[next],denied=false
+ calls.length=0
+ globalThis.fetch=async(input,options)=>{
+  const url=new URL(input),id=url.searchParams.get('id')
+  calls.push([url.pathname,options.method,url.searchParams.get('space_id'),id])
+  const forbidden=denied&&id==='eq.'+t
+  const data=forbidden?{message:'private backend detail'}:!id?listed:id==='eq.'+r?[row]:detail
+  return {ok:!forbidden,status:forbidden?403:200,text:async()=>JSON.stringify(data)}
+ }
+ const compare=()=>db.getReleaseComparison(s,r,t)
+ assert.equal(await db.getReleaseComparison(s,r,r),null)
+ assert.equal(await db.getReleaseComparison(s,r,t+'&select=*'),null)
+ assert.equal(calls.length,0)
+ const result=await compare()
+ assert.deepEqual(result.pair.map(x=>x.snapshot.title),['Saved','Second'])
+ assert.doesNotMatch(JSON.stringify(result),/private|secret|asset_url|storage_path/)
+ assert.deepEqual(calls,[null,'eq.'+r,'eq.'+t].map(id=>['/rest/v1/releases','GET','eq.'+s,id]))
+ denied=true
+ assert.equal(await compare(),null)
+ denied=false
+ for(detail of [[],[row],[{...next,space_id:r}],[{...next,version:1}],[{...next,snapshot:null}]])
+  assert.equal(await compare(),null)
+ detail=[next]
+ for(listed of [[metadata[1]],[...metadata,metadata[0]],[{...metadata[0],space_id:r},metadata[1]]])
+  assert.equal(await compare(),null)
+ assert.ok(calls.every(([path,method,scope])=>path==='/rest/v1/releases'&&method==='GET'&&scope==='eq.'+s))
  `
  const result=spawnSync(process.execPath,['--input-type=module','--eval',script],{
   encoding:'utf8',env:{...process.env,BASE_PREVIEW_TEST:'0'}

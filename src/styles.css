@@ -210,3 +210,16 @@ h1,h2,h3,p,figure{margin:0}.frame{display:grid;grid-template-rows:auto minmax(0,
 .material-focused{outline:1px solid var(--rule);outline-offset:10px}
 .material-focused:focus{outline-color:var(--ink)}
 @media(max-width:480px){.material-focused{outline-offset:6px}}
+
+.compare-link{display:inline-block;margin-bottom:28px}
+.comparison-picker{display:flex;align-items:end;flex-wrap:wrap;gap:20px 32px;margin:28px 0 var(--section-gap)}
+.comparison-picker .field{margin:0;min-width:0;width:min(100%,220px)}
+.comparison-picker button{min-height:42px}
+.comparison{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--section-gap);overflow-wrap:anywhere}
+.comparison-column{min-width:0;border-top:1px solid var(--rule);padding-top:18px}
+.comparison-column .eyebrow{margin-bottom:18px}
+.comparison-column ol{margin:32px 0 0;padding-left:2em}
+.comparison-column li::marker{font-size:var(--text-xs);color:var(--muted)}
+.comparison-column .doc-item{padding-bottom:24px;margin-bottom:24px}
+.comparison-column .space-summary{white-space:pre-wrap}
+@media(max-width:767px){.comparison{grid-template-columns:minmax(0,1fr)}.comparison-picker .field{width:100%}}

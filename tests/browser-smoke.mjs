@@ -197,6 +197,7 @@ try{
 
  await cdp.eval(`window.confirm=()=>true;document.querySelector('[data-action="release"]').click()`)
  await cdp.until(`!!document.querySelector('[data-action="fork"]')`,'created release')
+ assert.equal(await cdp.eval(`!!document.querySelector('.compare-link')`),false)
  console.log('PASS: create immutable release')
  await cdp.eval(`(async()=>{
   const db=await import('./src/store.js')
@@ -249,7 +250,66 @@ try{
  await cdp.eval(`location.hash=window.__sourceSpace`)
  await cdp.until(`!!document.querySelector('[data-action="fork"]')`,'original release fork action')
  console.log('PASS: read-only release, saved order, scoped navigation and safe media')
- await cdp.eval(`document.querySelector('[data-action="fork"]').click()`)
+ await cdp.eval(`document.querySelector('[data-action="release"]').click()`)
+ await cdp.until(`!!document.querySelector('.compare-link')`,'compare link after second release')
+ await cdp.eval(`(async()=>{
+  const db=await import('./src/store.js'),id=location.hash.slice(7)
+  await db.updateSpace(id,{title:'Unsaved revision',summary:'Live only'})
+  await db.updateMaterial(id,window.__sourceMaterial,{title:'Live note',body:'Live text'})
+  await db.moveMaterial(id,window.__sourceMaterial,'up')
+  window.__comparison=document.querySelector('.compare-link').hash
+  document.querySelector('.compare-link').click()
+ })()`)
+ await cdp.until(`document.querySelectorAll('.comparison-column').length===2`,'two saved releases')
+ assert.deepEqual(await cdp.eval(`Array.from(document.querySelectorAll('.comparison-column'),column=>[
+  column.querySelector('h2').textContent,column.querySelector('.space-summary').textContent,
+  Array.from(column.querySelectorAll('li h3'),h=>h.textContent)
+ ])`),[
+  ['Chromium integration study','Temporary integration test research',['Second observation','Browser-tested observation']],
+  ['Working revision','New summary',['Browser-tested observation','Working note']]
+ ])
+ assert.doesNotMatch(await cdp.eval(`document.querySelector('.release-view').innerHTML`),/Unsaved revision|Live only|Live note|Live text|<img|storage_path|token=/)
+ const geometry=`(()=>{
+  const [a,b]=Array.from(document.querySelectorAll('.comparison-column'),el=>el.getBoundingClientRect())
+  return [a.right<=b.left,a.bottom<=b.top,document.documentElement.scrollWidth<=innerWidth]
+ })()`
+ await cdp.call('Emulation.setDeviceMetricsOverride',{width:1100,height:800,deviceScaleFactor:1,mobile:false})
+ assert.deepEqual(await cdp.eval(geometry),[true,false,true])
+ await cdp.call('Emulation.setDeviceMetricsOverride',{width:360,height:760,deviceScaleFactor:1,mobile:true})
+ assert.deepEqual(await cdp.eval(geometry),[false,true,true])
+ await cdp.call('Emulation.clearDeviceMetricsOverride')
+ const key=async(key,windowsVirtualKeyCode)=>{
+  const params={key,code:key,windowsVirtualKeyCode}
+  await cdp.call('Input.dispatchKeyEvent',{type:'keyDown',...params,...(key==='Enter'?{text:'\r'}:{})})
+  await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',...params})
+ }
+ await cdp.eval(`document.querySelector('#compare-first').focus()`)
+ await key('Home',36)
+ assert.equal(await cdp.eval(`document.querySelector('.comparison-picker').checkValidity()`),false)
+ await key('Tab',9)
+ assert.equal(await cdp.eval(`document.activeElement.id`),'compare-second')
+ await key('End',35)
+ assert.equal(await cdp.eval(`document.querySelector('.comparison-picker').checkValidity()`),true)
+ await key('Tab',9)
+ assert.equal(await cdp.eval(`document.activeElement.matches('.comparison-picker button[type="submit"]')`),true)
+ await key('Enter',13)
+ await cdp.until(`document.querySelector('.comparison-column h2')?.textContent==='Working revision'`,'keyboard swap of release versions')
+ for(const hash of [
+  `window.__comparison.replace(/[^/]+$/,crypto.randomUUID())`,
+  `window.__comparison.replace(window.__sourceSpace,'#space/'+window.__destinationSpace)`,
+  `window.__comparison.replace(/[^/]+$/,window.__releaseHash.split('/').pop())`,
+  `window.__comparison+'&select=*'`
+ ]){
+  await cdp.eval(`location.hash=${hash}`)
+  await cdp.until(`document.querySelector('.release-view h1')?.textContent==='RELEASE UNAVAILABLE'`,'unavailable comparison')
+  assert.doesNotMatch(await cdp.eval(`document.querySelector('.release-view').innerHTML`),/Chromium integration study|Working revision|<select|<article/)
+  await cdp.eval(`location.hash=window.__comparison`)
+  await cdp.until(`!!document.querySelector('.comparison')`,'comparison deep link')
+ }
+ await cdp.eval(`document.querySelector('.site-header a[href^="#space/"]').click()`)
+ await cdp.until(`document.querySelector('.space-title')?.textContent==='Unsaved revision'`,'back from comparison')
+ console.log('PASS: saved release comparison, keyboard selection, scoped routes and mobile layout')
+ await cdp.eval(`document.querySelector('[data-release="'+window.__releaseHash.split('/').pop()+'"]').click()`)
  await cdp.until(`document.querySelector('.space-title')?.textContent?.includes('— fork')`,'forked Space')
  assert.match(await cdp.eval('document.body.textContent'),/PRIVATE/)
  console.log('PASS: fork into private Space')
