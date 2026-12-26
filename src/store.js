@@ -699,6 +699,31 @@ export async function getRelease(spaceId,releaseId){
    snapshot:{title:s.title,summary:s.summary??'',materials}}
  }catch{return null}
 }
+export async function getReleaseComparison(spaceId,firstId,secondId){
+ if(![spaceId,firstId,secondId].every(v=>typeof v==='string'&&UUID.test(v)))return null
+ spaceId=spaceId.toLowerCase()
+ const ids=[firstId.toLowerCase(),secondId.toLowerCase()]
+ if(ids[0]===ids[1])return null
+ try{
+  const rows=await listReleases(spaceId)
+  if(!Array.isArray(rows)||rows.length<2)return null
+  const byId=new Map(),versions=new Set()
+  for(const {id,space_id,version,created_at} of rows){
+   if(space_id!==spaceId||typeof id!=='string'||!UUID.test(id)||byId.has(id.toLowerCase())||
+      !Number.isSafeInteger(version)||version<1||versions.has(version)||
+      typeof created_at!=='string'||!Number.isFinite(Date.parse(created_at)))return null
+   byId.set(id.toLowerCase(),{id:id.toLowerCase(),version,created_at})
+   versions.add(version)
+  }
+  if(!ids.every(id=>byId.has(id)))return null
+  const pair=await Promise.all(ids.map(id=>getRelease(spaceId,id)))
+  if(!pair.every((r,i)=>{
+   const listed=byId.get(ids[i])
+   return r&&r.version===listed.version&&r.created_at===listed.created_at
+  }))return null
+  return {releases:[...byId.values()],pair}
+ }catch{return null}
+}
 export async function releaseSpace(spaceId){ensureMember();if(!live){const d=readDemo();const s=d.spaces.find(x=>x.id===spaceId);if(!s)throw new Error('Unknown Space');const previous=d.releases.filter(x=>x.space_id===spaceId);const release={id:id(),space_id:spaceId,version:previous.length+1,created_at:now(),snapshot:{title:s.title,summary:s.summary,cover_url:s.cover_url,author_name:s.author_name,materials:d.materials.filter(m=>m.space_id===spaceId).sort((a,b)=>a.position-b.position||a.id.localeCompare(b.id)).map(m=>({type:m.type,title:m.title,url:m.url,body:m.body}))}};d.releases.push(release);saveDemo();return release}
  return rpc('release_space',{target_space_id:spaceId})}
 export async function forkRelease(releaseId){ensureMember();if(!live){const d=readDemo();const r=d.releases.find(x=>x.id===releaseId);if(!r)throw new Error('Release not found');const src=d.spaces.find(x=>x.id===r.space_id);if(src?.visibility!=='public')throw new Error('Only public releases can be forked');const s={id:id(),owner_id:d.user.id,author_name:d.user.name,title:r.snapshot.title+' — fork',summary:r.snapshot.summary,cover_url:r.snapshot.cover_url,visibility:'private',parent_release_id:releaseId,updated_at:now()};d.spaces.unshift(s);r.snapshot.materials.forEach((m,i)=>d.materials.push({id:id(),space_id:s.id,...m,position:i+1,created_at:now()}));saveDemo();return s.id}
