@@ -79,6 +79,7 @@ h1,h2,h3,p,figure{margin:0}.frame{display:grid;grid-template-rows:auto minmax(0,
 .space-title{font-size:clamp(24px,2.2vw,32px);line-height:1.15;overflow-wrap:anywhere}
 .space-summary{margin:16px 0 0;font-size:var(--text);max-width:var(--measure)}
 .space-meta{margin-top:18px;gap:10px 22px}
+.space-meta .fork-source{min-width:0;max-width:100%;overflow-wrap:anywhere;font-size:inherit}
 .tabbar{gap:12px 22px;flex-wrap:wrap;overflow:visible;max-width:100%;white-space:nowrap;padding-bottom:12px}
 .tabbar .tab,.tabbar .text-btn{min-height:28px;display:inline-flex;align-items:center;text-underline-offset:.22em}
 .tabbar .tab:hover{color:var(--ink);text-decoration:underline}
