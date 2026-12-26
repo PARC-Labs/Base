@@ -668,6 +668,32 @@ function releaseSource(m){
   return url.href
  }catch{return null}
 }
+export async function getForkSource(releaseId){
+ if(typeof releaseId!=='string'||!UUID.test(releaseId))return null
+ releaseId=releaseId.toLowerCase()
+ try{
+  let rows
+  if(live){
+   // Owners can read private releases under RLS. Attribution requires a public Space.
+   rows=await rest('releases',
+    `select=id,space_id,version,title:snapshot->title,source:spaces!releases_space_id_fkey!inner(id,visibility)&id=eq.${releaseId}&source.visibility=eq.public&limit=1`)
+  }else{
+   const d=readDemo()
+   rows=d.releases.filter(r=>r.id===releaseId).map(r=>{
+    const spaces=d.spaces.filter(s=>s.id===r.space_id)
+    return {id:r.id,space_id:r.space_id,version:r.version,title:r.snapshot?.title,
+     source:spaces.length===1?spaces[0]:null}
+   })
+  }
+  if(!Array.isArray(rows)||rows.length!==1)return null
+  const {id,space_id,version,title,source}=rows[0]
+  if(id!==releaseId||typeof space_id!=='string'||!UUID.test(space_id)||
+     source?.id!==space_id||source.visibility!=='public'||
+     !Number.isSafeInteger(version)||version<1||version>2147483647||
+     typeof title!=='string'||!title.trim()||[...title.trim()].length>140)return null
+  return {id,space_id,version,title}
+ }catch{return null}
+}
 export async function getRelease(spaceId,releaseId){
  if(![spaceId,releaseId].every(value=>typeof value==='string'&&UUID.test(value)))return null
  spaceId=spaceId.toLowerCase()

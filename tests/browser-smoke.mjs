@@ -254,6 +254,44 @@ try{
  assert.match(await cdp.eval('document.body.textContent'),/PRIVATE/)
  console.log('PASS: fork into private Space')
 
+ await cdp.eval(`(async()=>{
+  const db=await import('./src/store.js')
+  window.__provenanceFork=location.hash
+  await db.updateSpace(window.__sourceSpace.slice(7),{title:'Changed after forking'})
+  location.hash=window.__sourceSpace
+ })()`)
+ await cdp.until(`document.querySelector('.space-title')?.textContent==='Changed after forking'`,'renamed source')
+ assert.equal(await cdp.eval(`!!document.querySelector('.fork-source')`),false)
+ await cdp.eval(`location.hash=window.__provenanceFork`)
+ await cdp.until(`document.querySelector('.space-meta a.fork-source')?.hash===window.__releaseHash`,'exact fork source route')
+ assert.equal(await cdp.eval(`document.querySelector('.fork-source').textContent`),'Forked from Chromium integration study · v1')
+ await cdp.call('Emulation.setDeviceMetricsOverride',{width:360,height:760,deviceScaleFactor:1,mobile:true})
+ assert.equal(await cdp.eval(`document.documentElement.scrollWidth<=innerWidth`),true)
+ await cdp.eval(`document.querySelector('[data-action="reset-demo"]').focus()`)
+ const provenanceKey=async(key,windowsVirtualKeyCode)=>{
+  const params={key,code:key,windowsVirtualKeyCode}
+  await cdp.call('Input.dispatchKeyEvent',{type:'keyDown',...params,...(key==='Enter'?{text:'\r'}:{})})
+  await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',...params})
+ }
+ await provenanceKey('Tab',9)
+ assert.equal(await cdp.eval(`document.activeElement.matches('a.fork-source')`),true)
+ await provenanceKey('Enter',13)
+ await cdp.until(`location.hash===window.__releaseHash&&
+  document.querySelector('.release-view .space-title')?.textContent==='Chromium integration study'&&
+  document.querySelector('.release-view .eyebrow')?.textContent.startsWith('RELEASE v1 ·')`,'keyboard opens saved fork release')
+ await cdp.eval(`(async()=>{
+  const db=await import('./src/store.js')
+  await db.updateSpace(window.__sourceSpace.slice(7),{visibility:'private'})
+  location.hash=window.__provenanceFork
+ })()`)
+ await cdp.until(`document.querySelector('.space-meta .fork-source')?.textContent==='SOURCE UNAVAILABLE'`,'unpublished fork source')
+ assert.equal(await cdp.eval(`document.querySelector('.fork-source').outerHTML`),'<span class="fork-source">SOURCE UNAVAILABLE</span>')
+ assert.equal(await cdp.eval(`document.querySelector('.space-meta').innerHTML.includes(window.__sourceSpace.slice(7))||
+  document.querySelector('.space-meta').innerHTML.includes(window.__releaseHash.split('/').pop())`),false)
+ assert.equal(await cdp.eval(`document.querySelector('.material h3')?.textContent`),'Second observation')
+ assert.equal(await cdp.eval(`document.documentElement.scrollWidth<=innerWidth`),true)
+ await cdp.call('Emulation.clearDeviceMetricsOverride')
+ console.log('PASS: fork provenance opens the saved release and hides unpublished sources')
 
  // Export through the same store method that the UI's EXPORT JSON action uses,
  // then import that file through the actual new Space file-picker form.
