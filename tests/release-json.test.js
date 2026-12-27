@@ -83,6 +83,31 @@ test('native media, credentials, storage locations and signed sources yield null
  assert.doesNotMatch(json,/secret|storage_path|asset_url|attachment|javascript:/)
 })
 
+test('reading a release filters attachment URLs before export drops private fields',async t=>{
+ const marker='https://example.org/upload.webp'
+ const row=saved([
+  {type:'image',title:'Asset',url:marker,asset_url:'private'},
+  {type:'image',title:'Attachment',url:marker,attachment:{path:'private'}},
+  {type:'link',title:'Storage',url:marker,storage_path:'private'},
+  {type:'image',title:'External',url:'https://example.org/visible.webp'}
+ ])
+ const previous=Object.getOwnPropertyDescriptor(globalThis,'localStorage')
+ t.after(()=>{
+  if(previous)Object.defineProperty(globalThis,'localStorage',previous)
+  else delete globalThis.localStorage
+ })
+ const data={spaces:[{id:space_id,visibility:'public'}],releases:[row]}
+ Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:()=>JSON.stringify(data)}})
+ const {getRelease,isLive}=await import('../src/store.js?preview-release-test')
+ assert.equal(isLive,false)
+ const release=await getRelease(space_id,id)
+ const expected=[null,null,null,'https://example.org/visible.webp']
+ assert.deepEqual(release.snapshot.materials.map(m=>m.url),expected)
+ const json=serializeRelease(release)
+ assert.deepEqual(JSON.parse(json).release.materials.map(m=>m.url),expected)
+ assert.doesNotMatch(json,/private|upload\.webp|asset_url|storage_path|"attachment"/)
+})
+
 test('the exact pretty-printed UTF-8 byte limit includes escaping and trailing newline',()=>{
  const input=saved([{type:'note',title:'Text',body:'é\n"'}])
  const remaining=MAX_PORTABLE_BYTES-Buffer.byteLength(serializeRelease(input))

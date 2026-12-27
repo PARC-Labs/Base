@@ -657,7 +657,7 @@ export async function addUploadedMaterial(spaceId,file,values={}){
 export async function removeMaterial(materialId){ensureMember();if(!live){const d=readDemo();d.materials=d.materials.filter(m=>m.id!==materialId);saveDemo();return}const deleted=await rest('materials',`id=eq.${encodeURIComponent(materialId)}&select=id`,{method:'DELETE',prefer:'return=representation'});if(!deleted?.length)throw new Error('Material no longer exists or you cannot remove it.')}
 export async function listReleases(spaceId){if(!live)return readDemo().releases.filter(x=>x.space_id===spaceId).sort((a,b)=>b.version-a.version);return rest('releases',`select=id,space_id,version,created_at&space_id=eq.${encodeURIComponent(spaceId)}&order=version.desc`)}
 function releaseSource(m){
- if(m.storage_path||!['link','image'].includes(m.type)||typeof m.url!=='string')return null
+ if(m.storage_path||m.asset_url||m.attachment||!['link','image'].includes(m.type)||typeof m.url!=='string')return null
  if(!live&&m.type==='image'&&/^assets\/study-[1-4]\.svg$/.test(m.url))return m.url
  if(!/^https:\/\//i.test(m.url)||/[\s\\\u0000-\u001f\u007f]/.test(m.url))return null
  try{
