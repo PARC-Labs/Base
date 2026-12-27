@@ -2,6 +2,7 @@ import * as db from './store.js'
 import {config} from './config.js'
 import {mediaTitle} from './media.js'
 import {MAX_PORTABLE_BYTES} from './portable.js'
+import {serializeRelease,validReleaseMetadata,ReleaseSizeError} from './release-json.js'
 import {escapeHtml as e,safeUrl,shortDate} from './utils.js'
 
 const root=document.getElementById('app')
@@ -156,12 +157,17 @@ async function releasePage(path){
   const result=await db.getReleaseComparison(spaceId,comparison[2],comparison[3])
   if(result)content=comparisonHtml(result)
  }
- if(release){
+ if(release&&validReleaseMetadata(release)){
   const {snapshot,version,created_at}=release
   content=`<section class="space-hero">
    <p class="eyebrow">RELEASE v${e(version)} · ${e(shortDate(created_at))} · READ ONLY</p>
    <h1 class="space-title">${e(snapshot.title)}</h1>
    ${snapshot.summary?`<p class="space-summary">${e(snapshot.summary)}</p>`:''}
+   <div class="release-download">
+    <button type="button" class="text-btn" data-action="download-release" data-version="${e(version)}" data-created-at="${e(created_at)}" aria-describedby="release-download-note">DOWNLOAD RELEASE JSON</button>
+    <p class="micro" id="release-download-note">Readable release data; uploaded media and hidden fields are not included. This is not a complete backup or an importable Space document.</p>
+    <p class="notice error" role="alert" id="release-download-error"></p>
+   </div>
   </section>
   <div class="document-view">${snapshot.materials.map(releaseMaterial).join('')||'<p class="micro">No materials in this release.</p>'}</div>`
  }
@@ -170,6 +176,39 @@ async function releasePage(path){
   <main class="page release-view">${db.me().demo?'<p class="banner">LOCAL PREVIEW</p>':''}${content}</main>
   <footer class="site-footer">${back}</footer>
  </div>`
+}
+async function downloadRelease(button){
+ const path=route(),match=releaseRoutePattern.exec(path)
+ if(!match||button.disabled||!button.closest('.release-view'))return
+ const spaceId=match[1].toLowerCase(),releaseId=match[2].toLowerCase()
+ const sequence=renderSequence,identity=db.me().user?.id
+ const version=Number(button.dataset.version),createdAt=button.dataset.createdAt
+ const status=root.querySelector('#release-download-error')
+ const current=()=>sequence===renderSequence&&route()===path&&root.contains(button)&&db.me().user?.id===identity
+ button.disabled=true
+ status.textContent=''
+ try{
+  const release=await db.getRelease(spaceId,releaseId)
+  if(!current())return
+  if(!release||release.id!==releaseId||release.space_id!==spaceId||
+     release.version!==version||release.created_at!==createdAt)throw new Error()
+  const json=serializeRelease(release)
+  const link=document.createElement('a')
+  const objectUrl=URL.createObjectURL(new Blob([json],{type:'application/json;charset=utf-8'}))
+  try{
+   link.href=objectUrl
+   link.download=`base-release-${releaseId}-v${version}.json`
+   document.body.append(link)
+   link.click()
+  }finally{
+   link.remove()
+   setTimeout(()=>URL.revokeObjectURL(objectUrl),1000)
+  }
+ }catch(error){
+  if(current())status.textContent=error instanceof ReleaseSizeError
+   ?'Release JSON exceeds the 1.5 MB download limit. No file was saved.'
+   :'Unable to download this release. Reload the page to check access and try again.'
+ }finally{button.disabled=false}
 }
 function forkSourceHtml(source){
  if(!source)return '<span class="fork-source">SOURCE UNAVAILABLE</span>'
@@ -241,6 +280,7 @@ async function perform(fn,form){const button=form?.querySelector('button[type="s
 root.addEventListener('click',async ev=>{
  const target=ev.target.closest('[data-action]');if(!target)return;const action=target.dataset.action;
  const id=currentId();
+ if(action==='download-release'){await downloadRelease(target);return}
  if(action==='menu'){appState.mobileNav=!appState.mobileNav;await render();return}
  if(action==='account'){go('signin');return}
  if(action==='retry'){render();return}
@@ -507,7 +547,7 @@ root.addEventListener('drop',async ev=>{
 })
 window.addEventListener('hashchange',()=>{appState.search='';appState.materialSearch='';appState.mobileNav=false;if(parseSpaceRoute(route())?.materialId)appState.view='grid';render()})
 window.addEventListener('base-auth-changed',async()=>{
- if(/^space\/[^/]*\/compare(?:\/|$)/i.test(route())){renderSequence++;root.replaceChildren()}
+ if(/^space\/[^/]*\/(?:release|compare)(?:\/|$)/i.test(route())){renderSequence++;root.replaceChildren()}
  await db.init()
  render()
 })

@@ -198,6 +198,7 @@ try{
  await cdp.eval(`window.confirm=()=>true;document.querySelector('[data-action="release"]').click()`)
  await cdp.until(`!!document.querySelector('[data-action="fork"]')`,'created release')
  assert.equal(await cdp.eval(`!!document.querySelector('.compare-link')`),false)
+ assert.equal(await cdp.eval(`!!document.querySelector('[data-action="download-release"]')`),false)
  console.log('PASS: create immutable release')
  await cdp.eval(`(async()=>{
   const db=await import('./src/store.js')
@@ -216,8 +217,45 @@ try{
   ['Second observation','Should become first.'],
   ['Browser-tested observation','Observation edited and persisted without a replacement object.']
  ])
- assert.equal(await cdp.eval(`!!document.querySelector('button,form,[data-action],[data-media-dropzone],[contenteditable]')`),false)
+ assert.deepEqual(await cdp.eval(`Array.from(document.querySelectorAll('button,form,[data-action],[data-media-dropzone],[contenteditable]'),
+  el=>[el.tagName,el.dataset.action,el.textContent,el.matches('[data-media-dropzone],[contenteditable]')])`),
+  [['BUTTON','download-release','DOWNLOAD RELEASE JSON',false]])
+ assert.match(await cdp.eval(`document.querySelector('#release-download-note').textContent`),
+  /Readable release data; uploaded media and hidden fields are not included.*not a complete backup or an importable Space document/)
  assert.doesNotMatch(await cdp.eval('document.body.textContent'),/Working revision|New working body|New summary/)
+ const [savedSpaceId,savedReleaseId,savedTimestamp]=await cdp.eval(`(async()=>{
+  const db=await import('./src/store.js')
+  const spaceId=window.__sourceSpace.slice(7),releaseId=window.__releaseHash.split('/').pop()
+  return [spaceId,releaseId,(await db.getRelease(spaceId,releaseId)).created_at]
+ })()`)
+ const downloadReleaseBytes=async()=>{
+  const downloadPath=mkdtempSync(join(dir,'release-download-'))
+  await cdp.call('Browser.setDownloadBehavior',{behavior:'allow',downloadPath})
+  await cdp.eval(`document.querySelector('.site-header a[href^="#space/"]').focus()`)
+  await key('Tab',9)
+  assert.equal(await cdp.eval(`document.activeElement.matches('button[data-action="download-release"]')`),true)
+  await key('Enter',13)
+  const file=join(downloadPath,'base-release-'+savedReleaseId+'-v1.json')
+  return waitFor(()=>{
+   if(!existsSync(file))return false
+   const bytes=readFileSync(file)
+   JSON.parse(bytes.toString('utf8'))
+   return bytes
+  },'completed release JSON download')
+ }
+ const releaseBytes=await downloadReleaseBytes()
+ assert.deepEqual(await downloadReleaseBytes(),releaseBytes)
+ const readable=JSON.parse(releaseBytes.toString('utf8'))
+ assert.equal(readable.format,'org.base.release.readable')
+ assert.deepEqual(readable.release,{
+  id:savedReleaseId,space_id:savedSpaceId,version:1,created_at:savedTimestamp,
+  title:'Chromium integration study',summary:'Temporary integration test research',materials:[
+   {type:'note',title:'Second observation',body:'Should become first.',url:null},
+   {type:'note',title:'Browser-tested observation',body:'Observation edited and persisted without a replacement object.',url:null}
+  ]
+ })
+ assert.doesNotMatch(releaseBytes.toString('utf8'),/Working revision|New working body|New summary|author_name|storage_path|asset_url|snapshot/)
+ console.log('PASS: keyboard downloads identical saved release JSON bytes after live edits')
  await cdp.eval(`document.querySelector('.site-header a[href^="#space/"]').click()`)
  await cdp.until(`document.querySelector('.space-title')?.textContent==='Working revision'&&
   document.querySelector('.material h3')?.textContent==='Browser-tested observation'`,'back to changed live Space')
@@ -261,6 +299,7 @@ try{
   document.querySelector('.compare-link').click()
  })()`)
  await cdp.until(`document.querySelectorAll('.comparison-column').length===2`,'two saved releases')
+ assert.equal(await cdp.eval(`!!document.querySelector('[data-action="download-release"]')`),false)
  assert.deepEqual(await cdp.eval(`Array.from(document.querySelectorAll('.comparison-column'),column=>[
   column.querySelector('h2').textContent,column.querySelector('.space-summary').textContent,
   Array.from(column.querySelectorAll('li h3'),h=>h.textContent)
@@ -278,7 +317,7 @@ try{
  await cdp.call('Emulation.setDeviceMetricsOverride',{width:360,height:760,deviceScaleFactor:1,mobile:true})
  assert.deepEqual(await cdp.eval(geometry),[false,true,true])
  await cdp.call('Emulation.clearDeviceMetricsOverride')
- const key=async(key,windowsVirtualKeyCode)=>{
+ async function key(key,windowsVirtualKeyCode){
   const params={key,code:key,windowsVirtualKeyCode}
   await cdp.call('Input.dispatchKeyEvent',{type:'keyDown',...params,...(key==='Enter'?{text:'\r'}:{})})
   await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',...params})
