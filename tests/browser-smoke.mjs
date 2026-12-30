@@ -41,7 +41,8 @@ class CDP {
     if(msg.error)waiter.reject(new Error(JSON.stringify(msg.error)))
     else waiter.resolve(msg.result)
    }else if(msg.method==='Runtime.exceptionThrown'){
-    this.exceptions.push(msg.params?.exceptionDetails?.text||'Browser exception')
+    const details=msg.params?.exceptionDetails
+    this.exceptions.push(details?.exception?.description||details?.text||'Browser exception')
    }
   })
  }
@@ -54,10 +55,26 @@ class CDP {
  }
  async eval(expression){
   const answer=await this.call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true,userGesture:true})
-  if(answer.exceptionDetails)throw new Error('Browser evaluate: '+(answer.exceptionDetails.text||answer.exceptionDetails.exception?.description))
+  if(answer.exceptionDetails)throw new Error('Browser evaluate: '+(answer.exceptionDetails.exception?.description||answer.exceptionDetails.text))
   return answer.result?.value
  }
- async until(expression,description){return waitFor(()=>this.eval(expression),description)}
+ async until(expression,description){
+  const start=Date.now()
+  let state
+  while(Date.now()-start<20_000){
+   if(this.exceptions.length)throw Error(description+': '+this.exceptions.at(-1))
+   state=await this.eval(`({
+    ready:!!(${expression}),url:location.href,
+    error:document.querySelector('.empty')?.innerText,
+    unexpected:window.__unexpected,
+    text:document.body?.innerText.slice(0,500)
+   })`)
+   if(state.error||state.unexpected?.length)throw Error(description+': '+JSON.stringify(state))
+   if(state.ready)return true
+   await sleep(90)
+  }
+  throw Error('Timed out waiting for '+description+' '+JSON.stringify(state))
+ }
 }
 const port=await freePort()
 const dir=mkdtempSync(join(tmpdir(),'base-browser-smoke-'))
@@ -67,6 +84,8 @@ try{
  await waitFor(async()=>{const r=await fetch(`http://127.0.0.1:${port}/index.html`).catch(()=>null);return r?.ok},'static HTTP server')
  chrome=spawn(chromeBinary(),[
   '--headless=new','--no-sandbox','--disable-dev-shm-usage','--disable-gpu',
+  '--disable-background-networking','--disable-quic','--disable-component-update',
+  '--proxy-server=http://127.0.0.1:1','--proxy-bypass-list=127.0.0.1',
   '--remote-allow-origins=*','--remote-debugging-port=0','--user-data-dir='+dir,'about:blank'
  ],{stdio:'ignore'})
  await waitFor(()=>existsSync(join(dir,'DevToolsActivePort')),'Chrome debugging port')
@@ -542,7 +561,8 @@ try{
  console.log('PASS: ZIP backup restored as a new private Space through browser form')
 
  // Install the mock before the live document imports the real store.
- await cdp.call('Page.addScriptToEvaluateOnNewDocument',{source:`
+ const exploreScript=await cdp.call('Page.addScriptToEvaluateOnNewDocument',{source:`
+  localStorage.removeItem('base_v1_session')
   window.__requests=[]
   window.__rows=[{id:crypto.randomUUID(),title:'Field notes',summary:'Tidal observations',visibility:'public'}]
   window.fetch=async url=>{
@@ -561,6 +581,7 @@ try{
  `})
  await cdp.call('Page.navigate',{url:`http://127.0.0.1:${port}/#explore`})
  await cdp.until(`window.__requests?.length===1&&document.querySelector('.card-name')?.textContent==='Field notes'`,'mocked live public directory')
+ await cdp.call('Page.removeScriptToEvaluateOnNewDocument',exploreScript)
  assert.equal(await cdp.eval(`import('./src/store.js').then(db=>db.isLive)`),true)
  assert.equal(await cdp.eval(searchCount),'01')
  assert.deepEqual(await typeQueries(['t','ti','TIDAL','absent','field']),[
@@ -601,6 +622,109 @@ try{
  assert.equal(await cdp.eval(searchCount),'00')
  assert.equal(await cdp.eval('window.__requests.length'),5)
  console.log('PASS: live public REST count, fresh returns, stale auth responses and empty Explore')
+
+ await cdp.call('Emulation.setDeviceMetricsOverride',{width:360,height:760,deviceScaleFactor:1,mobile:true})
+ const ownerUrl=`http://127.0.0.1:${port}/?owner=${crypto.randomUUID()}#mine`
+ const ownerScript=await cdp.call('Page.addScriptToEvaluateOnNewDocument',{source:`(()=>{
+  if(location.href!==${JSON.stringify(ownerUrl)})return
+  const owner={id:crypto.randomUUID(),email:'owner@example.test'}
+  const spaces=['private','public'].map(visibility=>({
+   id:crypto.randomUUID(),owner_id:owner.id,title:visibility+' study',visibility,updated_at:new Date().toISOString()
+  }))
+  localStorage.setItem('base_v1_session',JSON.stringify({access_token:'mock-owner',refresh_token:'mock-refresh',
+   expires_at:Math.floor(Date.now()/1000)+3600}))
+  window.confirm=()=>true
+  Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{
+   if(window.__deny)throw Error('Denied')
+   window.__copied=text
+  }}})
+  let rows=[],failList=false
+  window.__unexpected=[]
+  window.fetch=async(url,opts={})=>{
+   const {pathname:path,searchParams:q}=new URL(url,location.href)
+   const reply=(data,status=200)=>new Response(JSON.stringify(data),{status})
+   const body=JSON.parse(opts.body||'{}')
+   if(opts.headers?.Authorization==='Bearer mock-owner'){
+    if(path==='/auth/v1/user')return reply(owner)
+    if(path==='/rest/v1/memberships')return reply([{status:'active'}])
+    if(path==='/rest/v1/spaces')return reply(spaces.filter(s=>q.get('id')==='eq.'+s.id||q.get('owner_id')==='eq.'+owner.id))
+    if(['/rest/v1/space_collaborators','/rest/v1/materials','/rest/v1/space_links','/rest/v1/releases'].includes(path))return reply([])
+    if(opts.method==='POST'&&body.target_space_id===spaces[0].id){
+     const email=body.invitee_email
+     if(path==='/rest/v1/rpc/base_list_collaborators'){
+      if(failList){failList=false;return reply({message:'List unavailable'},503)}
+      return reply(rows)
+     }
+     if(path==='/rest/v1/rpc/invite_space_collaborator'){
+      if(email==='unknown@example.test')return reply({message:'Member unavailable'},400)
+      rows.push({email,member_id:crypto.randomUUID()})
+      failList=email==='second@example.test'
+      return reply(null)
+     }
+     if(path==='/rest/v1/rpc/base_revoke_collaborator'){
+      const count=rows.length
+      rows=rows.filter(row=>row.email!==email)
+      return reply(rows.length<count)
+     }
+    }
+    if(path==='/rest/v1/rpc/base_list_collaborators'&&body.target_space_id===spaces[1].id)return reply([])
+   }
+   window.__unexpected.push(opts.method+' '+path+'?'+q)
+   throw Error('Unexpected request '+path)
+  }
+ })()`})
+ const navigation=await cdp.call('Page.navigate',{url:ownerUrl})
+ assert.ok(navigation.loaderId,navigation.errorText||'Expected a fresh owner document')
+ await cdp.until(`location.href===${JSON.stringify(ownerUrl)}&&document.readyState==='complete'`,'owner document')
+ await cdp.call('Page.removeScriptToEvaluateOnNewDocument',ownerScript)
+ assert.equal(await cdp.eval(`JSON.parse(localStorage.getItem('base_v1_session'))?.access_token`),'mock-owner')
+ assert.equal(await cdp.eval(`typeof window.__requests`),'undefined','Explore preload leaked into owner document')
+ assert.deepEqual(await cdp.eval(`window.__unexpected`),[],'Owner fetch mock missing or unexpected requests')
+ const fits=async()=>assert.equal(await cdp.eval('innerWidth===360&&document.documentElement.scrollWidth<=innerWidth'),true)
+ const openStudy=async visibility=>{
+  await cdp.until(`location.hash==='#mine'&&!!document.querySelector('main h1')&&
+   !document.querySelector('.space-hero')`,'mock owner Mine')
+  assert.equal(await cdp.eval(`document.querySelector('main h1').textContent`),'MY SPACES')
+  assert.deepEqual(await cdp.eval(`${cardTitles}.sort()`),['private study','public study'])
+  await cdp.eval(`Array.from(document.querySelectorAll('.space-card')).find(a=>a.textContent==='${visibility} study').click()`)
+  await cdp.until(`document.querySelector('.space-title')?.textContent==='${visibility} study'`,'open '+visibility+' Space')
+  await fits()
+ }
+ const clickAction=action=>cdp.eval(`document.querySelector('[data-action="${action}"]').click()`)
+ const invite=async email=>{
+  await clickAction('invite')
+  await cdp.eval(`(()=>{const input=document.querySelector('#dialog-email');input.value=${JSON.stringify(email)};input.form.requestSubmit()})()`)
+ }
+ const notice=`document.querySelector('.toast')?.textContent`
+ await openStudy('private')
+ await invite('member@example.test')
+ await cdp.until(`!document.querySelector('.dialog')&&document.querySelector('.release-row span')?.textContent==='member@example.test'&&${notice}?.includes('Collaborator added')`,'visible invitation refresh')
+ await fits()
+ await invite('unknown@example.test')
+ await cdp.until(`document.querySelector('.dialog .notice.error')?.textContent.includes('Invitation failed. Member unavailable')`,'invitation rejected')
+ await fits()
+ await cdp.eval(`document.querySelector('.dialog-header [data-action="close-modal"]').click()`)
+ await invite('second@example.test')
+ await cdp.until(`${notice}?.includes('Collaborator added, but the list could not refresh')&&!document.querySelector('.dialog')`,'successful invitation with failed refresh')
+ assert.equal(await cdp.eval(`document.querySelector('.release-row span').textContent`),'member@example.test')
+ await fits()
+ await clickAction('revoke-collaborator')
+ await cdp.until(`document.querySelector('.release-row span')?.textContent==='second@example.test'&&document.querySelectorAll('[data-action="revoke-collaborator"]').length===1`,'revoked member removed')
+ await clickAction('copy-link')
+ await cdp.until(`window.__copied===location.href&&${notice}?.includes('does not grant access')`,'private link warning')
+ await fits()
+ await cdp.eval(`window.__deny=true;window.__copied=null`)
+ await clickAction('copy-link')
+ await cdp.until(`!window.__copied&&${notice}?.startsWith('Could not copy.')`,'clipboard rejection')
+ await fits()
+ await cdp.eval(`window.__deny=false;document.querySelector('.header-access').click()`)
+ await openStudy('public')
+ await clickAction('copy-link')
+ await cdp.until(`window.__copied===location.href&&${notice}==='Space link copied.'`,'public link copied')
+ await fits()
+ assert.deepEqual(await cdp.eval('window.__unexpected'),[])
+ await cdp.call('Emulation.clearDeviceMetricsOverride')
+ console.log('PASS: live owner invitations, refresh failure, revocation and mobile sharing')
 
  assert.deepEqual(cdp.exceptions,[], 'Uncaught JavaScript browser exceptions: '+cdp.exceptions.join('; '))
  console.log('PASS: no uncaught browser JavaScript exceptions')
