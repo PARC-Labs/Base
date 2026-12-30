@@ -65,14 +65,44 @@ function examplePage(){
  </section>`,'example')
 }
 const card=s=>`<a class="space-card" href="#space/${e(s.id)}">${s.cover_url&&safeUrl(s.cover_url)?`<img class="card-cover" src="${e(safeUrl(s.cover_url))}" alt="" loading="lazy">`:''}<span class="card-name">${e(s.title)}</span></a>`
-function displaySpaces(spaces){
+function displaySpaces(spaces,noMatches=false){
  const withImages=spaces.some(s=>s.cover_url&&safeUrl(s.cover_url))
- return `<div id="cards">${spaces.length?`<div class="${withImages?'space-grid':'space-index'}">${spaces.map(card).join('')}</div>` :'<p class="minimal-empty">No published Spaces yet. <a href="#example">View an illustrative example ↗</a></p>'}</div>`
+ const empty=noMatches?'<p class="minimal-empty">No matching Spaces.</p>':'<p class="minimal-empty">No published Spaces yet. <a href="#example">View an illustrative example ↗</a></p>'
+ return `<div id="cards">${spaces.length?`<div class="${withImages?'space-grid':'space-index'}">${spaces.map(card).join('')}</div>`:empty}</div>`
 }
 async function explore(){
  const spaces=await db.listSpaces('explore')
- const filtered=spaces.filter(s=>(s.title+' '+s.summary).toLowerCase().includes(appState.search.toLowerCase()))
- return shell(`<section class="collection-page"><div class="collection-head"><h1>EXPLORE</h1><span class="micro">${String(spaces.length).padStart(2,'0')}</span></div>${spaces.length>4?`<label class="collection-search"><span class="visually-hidden">Search Spaces</span><input id="space-search" type="search" value="${e(appState.search)}" placeholder="SEARCH" aria-label="Search public Spaces"></label>`:''}${displaySpaces(filtered)}</section>`,'explore')
+ const searchIndex=spaces.map(s=>[s.title,s.summary].filter(Boolean).join(' ').toLowerCase())
+ function results(value){
+  const query=value.trim().toLowerCase()
+  const filtered=query?spaces.filter((_,i)=>searchIndex[i].includes(query)):spaces
+  const count=query?`${filtered.length} / ${spaces.length}`:String(spaces.length).padStart(2,'0')
+  return {count,cards:displaySpaces(filtered,spaces.length>0)}
+ }
+ const initial=results(appState.search)
+ const search=spaces.length||appState.search?`<label class="collection-search"><span class="visually-hidden">Search public Spaces</span><input id="space-search" type="search" value="${e(appState.search)}" placeholder="SEARCH" aria-label="Search public Spaces" aria-controls="cards"></label>`:''
+ const html=shell(`<section class="collection-page"><div class="collection-head"><h1>EXPLORE</h1><span class="micro" role="status" aria-live="polite" aria-atomic="true"><span id="space-search-count">${initial.count}</span><span class="visually-hidden"> public Spaces</span></span></div>${search}${initial.cards}</section>`,'explore')
+ function bind(current){
+  const input=root.querySelector?.('#space-search')
+  if(!input)return
+  const collection=input.closest('.collection-page')
+  const count=collection.querySelector('#space-search-count')
+  function update(){
+   if(!current()||!root.contains(input))return
+   appState.search=input.value
+   const next=results(input.value)
+   count.textContent=next.count
+   collection.querySelector('#cards').outerHTML=next.cards
+  }
+  input.addEventListener('input',update)
+  input.addEventListener('keydown',event=>{
+   if(event.key!=='Escape'||event.isComposing||!input.value)return
+   event.preventDefault()
+   input.value=''
+   update()
+  })
+ }
+ return {html,bind}
 }
 async function mine(){
  const {member,user}=db.me()
@@ -269,7 +299,29 @@ async function render(){
   document.title=compareRoutePattern.test(path)?'Compare releases — Base':'Release — Base'
   return
  }
- try{let html;if(path==='intro')html=introPage();else if(path==='example')html=examplePage();else if(path.startsWith('space/')){const match=parseSpaceRoute(path);html=match?await spacePage(match.spaceId,match.materialId):shell('<section class="form-layout"><h1>SPACE UNAVAILABLE</h1></section>','space')}else if(path==='explore')html=await explore();else if(path==='mine')html=await mine();else if(path==='new')html=newPage();else if(path==='about')html=aboutPage();else if(path==='apply')html=applyPage();else if(path==='early-access')html=earlyAccessPage();else if(path==='privacy')html=privacyPage();else if(path==='signin')html=signInPage();else html=await explore();if(sequence===renderSequence&&route()===path){root.innerHTML=html;const focusId=parseSpaceRoute(path)?.materialId;if(focusId)document.getElementById('material-'+focusId)?.scrollIntoView?.({block:'center'});document.title=(path==='intro'?'Research workspace':path==='example'?'Example Space':path==='explore'?'Explore':path.startsWith('space/')?'Space':path==='mine'?'My Spaces':'Base')+' — Base'}}catch(err){if(sequence!==renderSequence||route()!==path)return;root.innerHTML=shell(`<div class="empty"><h3>Unable to load this page.</h3><p>${e(err.message)}</p><button class="btn ghost" data-action="retry">TRY AGAIN</button></div>`,'error')}
+ const current=()=>sequence===renderSequence&&route()===path
+ try{
+  let page
+  if(path==='intro')page=introPage()
+  else if(path==='example')page=examplePage()
+  else if(path.startsWith('space/')){
+   const match=parseSpaceRoute(path)
+   page=match?await spacePage(match.spaceId,match.materialId):shell('<section class="form-layout"><h1>SPACE UNAVAILABLE</h1></section>','space')
+  }else if(path==='mine')page=await mine()
+  else if(path==='new')page=newPage()
+  else if(path==='about')page=aboutPage()
+  else if(path==='apply')page=applyPage()
+  else if(path==='early-access')page=earlyAccessPage()
+  else if(path==='privacy')page=privacyPage()
+  else if(path==='signin')page=signInPage()
+  else page=await explore()
+  if(!current())return
+  root.innerHTML=typeof page==='string'?page:page.html
+  if(typeof page!=='string')page.bind(current)
+  const focusId=parseSpaceRoute(path)?.materialId
+  if(focusId)document.getElementById('material-'+focusId)?.scrollIntoView?.({block:'center'})
+  document.title=(path==='intro'?'Research workspace':path==='example'?'Example Space':path==='explore'?'Explore':path.startsWith('space/')?'Space':path==='mine'?'My Spaces':'Base')+' — Base'
+ }catch(err){if(!current())return;root.innerHTML=shell(`<div class="empty"><h3>Unable to load this page.</h3><p>${e(err.message)}</p><button class="btn ghost" data-action="retry">TRY AGAIN</button></div>`,'error')}
 }
 const modal=(title,body)=>{document.querySelector('.dialog-backdrop')?.remove();const wrapper=document.createElement('div');wrapper.className='dialog-backdrop';wrapper.innerHTML=`<div class="dialog" role="dialog" aria-modal="true" aria-label="${e(title)}"><div class="dialog-header"><button class="text-btn" data-action="close-modal" aria-label="Close dialog">✕</button></div><h2>${e(title)}</h2>${body}</div>`;document.body.append(wrapper);wrapper.querySelector('input,textarea,select,button')?.focus()}
 function modalForm(name,fields,action='SAVE'){modal(name,`<form data-form="${e(name.toLowerCase().replaceAll(' ','-'))}">${fields}<div class="form-actions"><button class="btn" type="submit">${e(action)} ↗</button><button class="btn ghost" data-action="close-modal" type="button">CANCEL</button></div><p class="notice" data-form-status role="status"></p></form>`)}
@@ -430,13 +482,6 @@ root.addEventListener('input',ev=>{
   const empty=root.querySelector('#material-no-results')
   if(empty)empty.hidden=!query||matching!==0
  }
- if(ev.target.id==='space-search'){
-  appState.search=ev.target.value
-  db.listSpaces('explore').then(spaces=>{
-   const el=root.querySelector('#cards')
-   if(el)el.outerHTML=displaySpaces(spaces.filter(s=>(s.title+' '+s.summary).toLowerCase().includes(appState.search.toLowerCase())))
-  }).catch(()=>{})
- }
 })
 root.addEventListener('change',ev=>{
  const form=ev.target.closest('form[data-form="compare"]')
@@ -547,7 +592,8 @@ root.addEventListener('drop',async ev=>{
 })
 window.addEventListener('hashchange',()=>{appState.search='';appState.materialSearch='';appState.mobileNav=false;if(parseSpaceRoute(route())?.materialId)appState.view='grid';render()})
 window.addEventListener('base-auth-changed',async()=>{
- if(/^space\/[^/]*\/(?:release|compare)(?:\/|$)/i.test(route())){renderSequence++;root.replaceChildren()}
+ renderSequence++
+ if(/^space\/[^/]*\/(?:release|compare)(?:\/|$)/i.test(route()))root.replaceChildren()
  await db.init()
  render()
 })

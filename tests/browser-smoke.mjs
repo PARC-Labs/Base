@@ -88,6 +88,47 @@ try{
  assert.match(await cdp.eval('document.body.textContent'),/LOCAL PREVIEW/)
  console.log('PASS: preview loads in Chromium')
 
+ const searchInput=`document.querySelector('#space-search')`
+ const searchCount=`document.querySelector('#space-search-count').textContent`
+ const cardTitles=`Array.from(document.querySelectorAll('#cards .card-name'),el=>el.textContent)`
+ const typeQueries=queries=>cdp.eval(`(()=>{
+  const input=${searchInput}
+  input.focus()
+  return ${JSON.stringify(queries)}.map(value=>{
+   input.value=value
+   input.dispatchEvent(new Event('input',{bubbles:true}))
+   return [${searchCount},${cardTitles}]
+  })
+ })()`)
+ assert.equal(await cdp.eval(`${searchInput}.getAttribute('aria-label')`),'Search public Spaces')
+ assert.equal(await cdp.eval(`!!document.querySelector('[role="status"][aria-live="polite"] #space-search-count')`),true)
+ assert.equal(await cdp.eval(searchCount),'04')
+ await cdp.call('Emulation.setDeviceMetricsOverride',{width:360,height:760,deviceScaleFactor:1,mobile:true})
+ assert.equal(await cdp.eval(`(()=>{
+  const rect=${searchInput}.getBoundingClientRect()
+  return rect.width>0&&rect.left>=0&&rect.right<=innerWidth&&document.documentElement.scrollWidth<=innerWidth
+ })()`),true)
+ assert.deepEqual(await typeQueries(['Marine','  CERAMIC  ','impossible-query']),[
+  ['1 / 4',['Marine Instruments']],['1 / 4',['Material Ecologies']],['0 / 4',[]]
+ ])
+ assert.equal(await cdp.eval(`document.querySelector('#cards').textContent`),'No matching Spaces.')
+ assert.equal(await cdp.eval(`document.documentElement.scrollWidth<=innerWidth`),true)
+ await key('Escape',27)
+ assert.equal(await cdp.eval(`document.activeElement===${searchInput}&&${searchInput}.value===''`),true)
+ assert.equal(await cdp.eval(searchCount),'04')
+ assert.equal((await cdp.eval(cardTitles)).length,4)
+ await cdp.call('Emulation.clearDeviceMetricsOverride')
+ await typeQueries(['ocean'])
+ await cdp.eval(`window.__oldSearch=${searchInput};document.querySelector('.site-footer a[href="#mine"]').click()`)
+ await cdp.until(`document.querySelector('.collection-head h1')?.textContent==='MY SPACES'`,'Mine after filtering')
+ await cdp.eval(`window.__oldSearch.value='missing';window.__oldSearch.dispatchEvent(new Event('input',{bubbles:true}))`)
+ assert.equal((await cdp.eval(cardTitles)).length,4)
+ assert.equal(await cdp.eval(searchInput),null)
+ await cdp.eval(`document.querySelector('.site-footer a[href="#explore"]').click()`)
+ await cdp.until(`${searchInput}?.value===''`,'unfiltered Explore on return')
+ assert.equal((await cdp.eval(cardTitles)).length,4)
+ console.log('PASS: small Explore collection, synchronous search, mobile, Escape and Mine isolation')
+
  await cdp.eval(`location.hash='#new'`)
  await cdp.until(`!!document.querySelector('form[data-form="new"]')`,'new Space form')
  await cdp.eval(`(()=>{
@@ -456,6 +497,67 @@ try{
    document.querySelector('.doc-item h3, .material h3')?.textContent==='Second observation'`,'ZIP restored independent Space')
  assert.match(await cdp.eval('document.body.textContent'),/PRIVATE/)
  console.log('PASS: ZIP backup restored as a new private Space through browser form')
+
+ // Install the mock before the live document imports the real store.
+ await cdp.call('Page.addScriptToEvaluateOnNewDocument',{source:`
+  window.__requests=[]
+  window.__rows=[{id:crypto.randomUUID(),title:'Field notes',summary:'Tidal observations',visibility:'public'}]
+  window.fetch=async url=>{
+   const request=new URL(url,location.href)
+   window.__requests.push(request.pathname+request.search)
+   if(request.pathname!=='/rest/v1/spaces'||request.searchParams.get('visibility')!=='eq.public'){
+    throw Error('Unexpected request '+request.pathname)
+   }
+   const body=JSON.stringify(window.__rows)
+   if(window.__holdNext){
+    window.__holdNext=false
+    await new Promise(resolve=>{window.__resume=resolve})
+   }
+   return new Response(body,{headers:{'Content-Type':'application/json'}})
+  }
+ `})
+ await cdp.call('Page.navigate',{url:`http://127.0.0.1:${port}/#explore`})
+ await cdp.until(`window.__requests?.length===1&&document.querySelector('.card-name')?.textContent==='Field notes'`,'mocked live public directory')
+ assert.equal(await cdp.eval(`import('./src/store.js').then(db=>db.isLive)`),true)
+ assert.equal(await cdp.eval(searchCount),'01')
+ assert.deepEqual(await typeQueries(['t','ti','TIDAL','absent','field']),[
+  ['1 / 1',['Field notes']],['1 / 1',['Field notes']],['1 / 1',['Field notes']],
+  ['0 / 1',[]],['1 / 1',['Field notes']]
+ ])
+ await key('Escape',27)
+ assert.equal(await cdp.eval(searchCount),'01')
+ assert.equal(await cdp.eval('window.__requests.length'),1,'input and Escape must not fetch Spaces')
+
+ await cdp.eval(`location.hash='#about'`)
+ await cdp.until(`document.querySelector('h1')?.textContent==='ABOUT'`,'leave live Explore')
+ await cdp.eval(`window.__rows[0].title='Updated directory';location.hash='#explore'`)
+ await cdp.until(`document.querySelector('.card-name')?.textContent==='Updated directory'`,'fresh public list on return')
+ assert.equal(await cdp.eval('window.__requests.length'),2)
+ assert.deepEqual(await typeQueries(['updated']),[['1 / 1',['Updated directory']]])
+
+ // An older auth render must never replace the newer list or its search binding.
+ await cdp.eval(`window.__holdNext=true;window.dispatchEvent(new Event('base-auth-changed'))`)
+ await cdp.until(`typeof window.__resume==='function'`,'pending public list')
+ await cdp.eval(`window.__rows=[];window.dispatchEvent(new Event('base-auth-changed'))`)
+ await cdp.until(`document.querySelector('#cards .minimal-empty')?.textContent.includes('No published Spaces yet.')`,'empty directory with retained query')
+ assert.equal(await cdp.eval(`${searchInput}.value`),'updated')
+ await cdp.eval(`window.__resume();new Promise(resolve=>setTimeout(resolve,0))`)
+ assert.deepEqual(await cdp.eval(cardTitles),[])
+ assert.equal(await cdp.eval(searchCount),'0 / 0')
+ await cdp.eval(`${searchInput}.focus()`)
+ await key('Escape',27)
+ assert.equal(await cdp.eval(`${searchInput}.value`),'')
+ assert.equal(await cdp.eval(searchCount),'00')
+ assert.equal(await cdp.eval(`document.querySelector('#cards a')?.hash`),'#example')
+ assert.equal(await cdp.eval('window.__requests.length'),4)
+ await cdp.eval(`location.hash='#mine'`)
+ await cdp.until(`!!document.querySelector('form[data-form="signin"]')`,'anonymous Mine remains sign-in')
+ await cdp.eval(`location.hash='#explore'`)
+ await cdp.until(`document.querySelector('#cards a')?.hash==='#example'`,'truly empty Explore')
+ assert.equal(await cdp.eval(searchInput),null)
+ assert.equal(await cdp.eval(searchCount),'00')
+ assert.equal(await cdp.eval('window.__requests.length'),5)
+ console.log('PASS: live public REST count, fresh returns, stale auth responses and empty Explore')
 
  assert.deepEqual(cdp.exceptions,[], 'Uncaught JavaScript browser exceptions: '+cdp.exceptions.join('; '))
  console.log('PASS: no uncaught browser JavaScript exceptions')
