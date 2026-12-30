@@ -11,6 +11,7 @@ const wordmark='<span class="wordmark">BASE</span>'
 const icon={arrow:'↗',fork:'⑂',add:'＋',close:'×',search:'⌕'}
 const nav=[['explore','EXPLORE'],['mine','MY SPACES'],['about','ABOUT']]
 let renderSequence=0
+let activeSpace=null
 const route=()=>location.hash.replace(/^#/,'')||(db.isLive?'intro':'explore')
 const uuidSource='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 const spaceRoutePattern=new RegExp('^space/('+uuidSource+')(?:/material/('+uuidSource+'))?$','i')
@@ -244,12 +245,13 @@ function forkSourceHtml(source){
  if(!source)return '<span class="fork-source">SOURCE UNAVAILABLE</span>'
  return `<a class="fork-source small-link" href="#space/${e(source.space_id)}/release/${e(source.id)}">Forked from ${e(source.title)} · v${e(source.version)}</a>`
 }
-async function spacePage(spaceId,focusId=null){
+async function spacePage(spaceId,focusId=null,info={}){
  const s=await db.getSpace(spaceId)
  if(!s)return shell('<section class="form-layout"><h1 class="screen-label">SPACE UNAVAILABLE</h1><a href="#explore">EXPLORE ↗</a></section>','space')
  if(focusId&&!s.materials.some(m=>m.id===focusId))return shell(`<section class="form-layout"><h1 class="screen-label">Material unavailable</h1><p class="notice">This material is no longer available in this Space.</p><a class="text-btn" href="#space/${e(s.id)}">Open Space ↗</a></section>`,'space')
  const {member,user}=db.me()
  const owner=!!member&&!!user&&s.owner_id===user.id,editable=!!member&&s.can_edit
+ Object.assign(info,{owner,visibility:s.visibility,identity:user?.id})
  const context={focusId,share:true,reference:!!member&&s.visibility==='public'}
  const [connections,releases,collaborators,source]=await Promise.all([
   db.listSpaceConnections(s.id),db.listReleases(s.id),owner?db.listCollaborators(s.id):[],
@@ -290,8 +292,10 @@ function signInPage(){
 }
 async function render(){
  const path=route(),sequence=++renderSequence
+ activeSpace=null
+ document.querySelector?.('[data-form="invite-collaborator"]')?.closest('.dialog-backdrop')?.remove()
  if(/^space\/[^/]*\/(?:release|compare)(?:\/|$)/i.test(path)){
-  document.querySelector('.dialog-backdrop')?.remove()
+  document.querySelector?.('.dialog-backdrop')?.remove()
   root.replaceChildren()
   const html=await releasePage(path)
   if(sequence!==renderSequence||route()!==path)return
@@ -300,13 +304,14 @@ async function render(){
   return
  }
  const current=()=>sequence===renderSequence&&route()===path
+ const info={current:()=>current()&&db.me().user?.id===info.identity}
  try{
   let page
   if(path==='intro')page=introPage()
   else if(path==='example')page=examplePage()
   else if(path.startsWith('space/')){
    const match=parseSpaceRoute(path)
-   page=match?await spacePage(match.spaceId,match.materialId):shell('<section class="form-layout"><h1>SPACE UNAVAILABLE</h1></section>','space')
+   page=match?await spacePage(match.spaceId,match.materialId,info):shell('<section class="form-layout"><h1>SPACE UNAVAILABLE</h1></section>','space')
   }else if(path==='mine')page=await mine()
   else if(path==='new')page=newPage()
   else if(path==='about')page=aboutPage()
@@ -317,6 +322,7 @@ async function render(){
   else page=await explore()
   if(!current())return
   root.innerHTML=typeof page==='string'?page:page.html
+  if(info.visibility)activeSpace=info
   if(typeof page!=='string')page.bind(current)
   const focusId=parseSpaceRoute(path)?.materialId
   if(focusId)document.getElementById('material-'+focusId)?.scrollIntoView?.({block:'center'})
@@ -423,12 +429,24 @@ root.addEventListener('click',async ev=>{
   finally{target.disabled=false}
   return
  }
- if(action==='copy-link'){try{await navigator.clipboard.writeText(location.href);toast('Space link copied')}catch{toast('Select and copy the address from your browser.')}return}
+ if(action==='copy-link'){
+  const space=activeSpace
+  if(!space?.current())return
+  const note=space.visibility==='private'?' This link does not grant access to the private Space.':''
+  try{
+   await navigator.clipboard.writeText(location.href)
+   if(space.current())toast('Space link copied.'+note)
+  }catch{
+   if(space.current())toast('Could not copy. Copy the address from your browser.'+note)
+  }
+  return
+ }
  if(action==='revoke-collaborator'){
-  if(!id)return
+  const space=activeSpace
+  if(!id||!space?.owner||!space.current())return
   const email=target.dataset.email
   if(!confirm('Revoke this collaborator’s access to this Space?'))return
-  try{await db.revokeCollaborator(id,email);toast('Collaborator access revoked.');render()}catch(error){toast(error.message)}
+  try{await db.revokeCollaborator(id,email);if(space.current()){toast('Collaborator access revoked.');render()}}catch(error){if(space.current())toast(error.message)}
   return
  }
  if(!id)return;
@@ -462,7 +480,11 @@ root.addEventListener('click',async ev=>{
   return
  }
  if(action==='edit-space'){const s=await db.getSpace(id);modalForm('Edit space',`${field('Title','title',s.title,'required maxlength="140"')}<div class="field"><label>DESCRIPTION</label><textarea name="summary" maxlength="2000">${e(s.summary||'')}</textarea></div>${field('COVER URL','cover_url',s.cover_url||'','type="url" placeholder="https://"')}<div class="field"><label>VISIBILITY</label><select name="visibility"><option value="private" ${s.visibility==='private'?'selected':''}>Private</option><option value="public" ${s.visibility==='public'?'selected':''}>Public</option></select></div>`);return}
- if(action==='invite'){modalForm('Invite collaborator',`${field('MEMBER EMAIL','email','','required type="email"')}<p class="muted"></p>`,'INVITE');return}
+ if(action==='invite'){
+  if(!activeSpace?.owner||!activeSpace.current())return
+  modalForm('Invite collaborator',field('MEMBER EMAIL','email','','required type="email"'),'INVITE')
+  return
+ }
  if(action==='record-activity'){const releases=await db.listReleases(id);if(!releases.length){toast('Create a release first.');return}modalForm('Record activity',`${field('TITLE','title','','required maxlength="180"')}<div class="field"><label for="activity-details">DETAILS</label><textarea id="activity-details" name="details" maxlength="5000" placeholder=""></textarea></div><p class="micro">THE RECORD WILL BE ATTACHED TO RELEASE v${e(releases[0].version)}.0</p>`,'RECORD ACTIVITY');return}
  if(action==='release'){if(!confirm('Create an immutable release of the current Space?'))return;try{await db.releaseSpace(id);toast('A new release was created.');render()}catch(err){toast(err.message)}return}
  if(action==='fork'){if(!confirm('Fork this release as a new private Space?'))return;try{const next=await db.forkRelease(target.dataset.release);go('space/'+next);toast('Fork created. This is now your independent Space.')}catch(err){toast(err.message)}return}
@@ -542,7 +564,38 @@ document.addEventListener('submit',async ev=>{const form=ev.target.closest('[dat
   if(done){toast('Material saved.');render()}
  }
  if(kind==='edit-space'){done=await perform(()=>db.updateSpace(id,{title:value(form,'title'),summary:value(form,'summary'),cover_url:value(form,'cover_url')||null,visibility:value(form,'visibility')}),form);if(done)render()}
- if(kind==='invite-collaborator'){done=await perform(()=>db.inviteCollaborator(id,value(form,'email')),form);if(done)toast(done.message)}
+ if(kind==='invite-collaborator'){
+  const space=activeSpace,button=form.querySelector('[type="submit"]')
+  if(!id||!space?.owner||!space.current()||button.disabled)return
+  const status=form.querySelector('[data-form-status]')
+  button.disabled=true
+  status.classList.remove('error')
+  status.textContent='Inviting…'
+  try{
+   done=await db.inviteCollaborator(id,value(form,'email'))
+  }catch(error){
+   if(space.current()&&form.isConnected){
+    status.textContent='Invitation failed. '+error.message
+    status.classList.add('error')
+    button.disabled=false
+   }
+   return
+  }
+  if(!space.current())return
+  form.closest('.dialog-backdrop')?.remove()
+  if(!db.isLive){toast(done.message);return}
+  try{
+   const rows=await db.listCollaborators(id)
+   if(!space.current())return
+   const list=root.querySelector('.aside .releases')
+   list.querySelectorAll('.release-row,.micro').forEach(node=>node.remove())
+   list.insertAdjacentHTML('beforeend',rows.length?rows.map(c=>`<div class="release-row"><span style="overflow-wrap:anywhere">${e(c.email)}</span><button class="text-btn small-link" data-action="revoke-collaborator" data-email="${e(c.email)}">REVOKE</button></div>`).join(''):'<p class="micro">No collaborators yet.</p>')
+   toast(done.message)
+  }catch{
+   if(space.current())toast('Collaborator added, but the list could not refresh. Reload the Space to check access.')
+  }
+  return
+ }
  if(kind==='record-activity'){const releases=await db.listReleases(id);done=await perform(()=>db.addOperationLog(id,releases[0]?.id,{title:value(form,'title'),details:value(form,'details')}),form);if(done){toast('Operational activity recorded');render()}}
  if(kind==='early-access'){
   const status=form.querySelector('[data-form-status]')
