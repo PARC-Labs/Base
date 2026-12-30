@@ -48,6 +48,24 @@ test('untrusted values are HTML-escaped and non-http URLs are refused',()=>{
  assert.equal(utils.safeUrl('javascript:alert(1)'),null)
  assert.equal(utils.safeUrl('https://example.com/hello'),'https://example.com/hello')
 })
+test('missing and bogus material URLs never resolve against the current host',()=>{
+ for(const value of [null,undefined,'',' \t\n',false,0,{},['https://example.org/'],
+  'null','undefined','#','/null','/undefined','.','..','bare text','example.org',
+  '//example.org','https:example.org','https:///example.org','data:text/html,test',
+  'javascript:alert(1)','file:///tmp/test','assets/../null','assets/study-9.svg']){
+  assert.equal(utils.safeUrl(value),null,JSON.stringify(value))
+ }
+})
+test('absolute sources, signed media and bundled studies retain their destinations',()=>{
+ const signed='https://example.org/storage/v1/object/sign/base-media/private/path.pdf?token=a%2Fb&download=1'
+ assert.equal(utils.safeUrl(signed),signed)
+ assert.equal(utils.safeUrl('http://example.org/source'),'http://example.org/source')
+ const previous=globalThis.document
+ globalThis.document={baseURI:'https://example.org/base/index.html?preview=1#space/test'}
+ try{
+  for(const n of [1,2,3,4])assert.equal(utils.safeUrl(`assets/study-${n}.svg`),`https://example.org/base/assets/study-${n}.svg`)
+ }finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous}
+})
 
 test('a Space can become a versioned system with an append-only operational record',async()=>{
  db.resetDemo()

@@ -311,6 +311,49 @@ try{
   await cdp.eval(`location.hash=window.__sourceSpace`)
   await cdp.until(`!!document.querySelector('[data-action="fork"]')`,'return to Space releases')
  }
+ const pdf='https://example.org/storage/v1/object/sign/base-media/private/path.pdf?token=a%2Fb&download=1'
+ await cdp.eval(`(async()=>{
+  const db=await import('./src/store.js')
+  if(db.isLive)throw Error('Material fixture requires local preview')
+  const space=await db.createSpace({title:'Material URL checks',visibility:'private'})
+  for(const material of [
+   {type:'note',title:'Text only',body:'No source',url:null},
+   {type:'link',title:'Missing'},
+   {type:'link',title:'Empty',url:''},
+   {type:'link',title:'Unsafe',url:'javascript:alert(1)'},
+   {type:'image',title:'Blank image',url:'  '},
+   {type:'image',title:'Unsafe image',url:'data:text/html,test'},
+   {type:'file',title:'Missing PDF',asset_url:null,url:null},
+   {type:'link',title:'Reference',url:'https://www.are.na/'},
+   {type:'image',title:'Study',url:'assets/study-1.svg'},
+   {type:'file',title:'Available PDF',url:null,asset_url:${JSON.stringify(pdf)}}
+  ])await db.addMaterial(space.id,material)
+  location.hash='#space/'+space.id
+ })()`)
+ await cdp.until(`document.querySelector('.space-title')?.textContent==='Material URL checks'`,'local material fixture')
+ await cdp.call('Emulation.setDeviceMetricsOverride',{width:360,height:760,deviceScaleFactor:1,mobile:true})
+ for(const [view,selector] of [['grid','.material'],['doc','.doc-item']]){
+  await cdp.eval(`document.querySelector('[data-view="${view}"]').focus()`)
+  await key('Enter',13)
+  await cdp.until(`document.querySelectorAll('${selector}').length===10`,view+' material rows')
+  assert.deepEqual(await cdp.eval(`Array.from(document.querySelectorAll('${selector} .source-link'),a=>[
+   a.closest('article').querySelector('h3').textContent,a.textContent,a.href
+  ])`),[
+   ['Reference','SOURCE ↗','https://www.are.na/'],
+   ['Study','VIEW ↗',`http://127.0.0.1:${port}/assets/study-1.svg`],
+   ['Available PDF','PDF ↗',pdf]
+  ])
+  assert.deepEqual(await cdp.eval(`Array.from(document.querySelectorAll('${selector} p.micro'),p=>[
+   p.closest('article').querySelector('h3').textContent,p.textContent
+  ])`),[['Missing PDF','FILE UNAVAILABLE']])
+  assert.deepEqual(await cdp.eval(`Array.from(document.querySelectorAll('${selector} img'),img=>img.alt)`),['Study'])
+  await cdp.eval(`document.querySelector('${selector} img').scrollIntoView()`)
+  await cdp.until(`document.querySelector('${selector} img').naturalWidth>0`,view+' bundled image loaded')
+ }
+ await cdp.eval(`document.querySelector('[data-view="grid"]').click()`)
+ await cdp.until(`document.querySelectorAll('.material').length===10`,'restore Grid')
+ await cdp.call('Emulation.clearDeviceMetricsOverride')
+ console.log('PASS: Grid and Document show only usable material links and images')
  await cdp.eval(`(async()=>{
   const db=await import('./src/store.js')
   const space=await db.createSpace({title:'Media study',visibility:'private'})
