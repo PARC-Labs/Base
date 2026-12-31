@@ -45,14 +45,14 @@ function readDemo(){if(demo)return demo;try{demo=JSON.parse(localStorage.getItem
 function saveDemo(){localStorage.setItem(DEMO_KEY,JSON.stringify(demo))}
 let session=null, user=null, isMember=false, authIssue=''
 function bearer(){return session?.access_token || (config.supabaseAnonKey.startsWith('eyJ')?config.supabaseAnonKey:null)}
-async function request(path,{method='GET',body,prefer,skipRefresh=false}={}){
+async function request(path,{method='GET',body,prefer,skipRefresh=false,accessToken}={}){
  // Sessions can expire while the application is open. Refresh once for concurrent
  // calls rather than requiring users to reload or losing an in-progress operation.
  if(!skipRefresh&&session?.refresh_token&&session.expires_at&&session.expires_at<=Math.floor(Date.now()/1000)+60)await refresh()
  const send=async()=>{
   try{return await fetch(config.supabaseUrl.replace(/\/$/,'')+path,{
    method,
-   headers:{apikey:config.supabaseAnonKey,...(!skipRefresh&&bearer()?{Authorization:`Bearer ${bearer()}`} : {}),...(body!==undefined?{'Content-Type':'application/json'}:{}),...(prefer?{Prefer:prefer}:{})},
+   headers:{apikey:config.supabaseAnonKey,...(accessToken||(!skipRefresh&&bearer())?{Authorization:`Bearer ${accessToken||bearer()}`} : {}),...(body!==undefined?{'Content-Type':'application/json'}:{}),...(prefer?{Prefer:prefer}:{})},
    body:body===undefined?undefined:JSON.stringify(body),
    signal:typeof AbortSignal!=='undefined'&&AbortSignal.timeout?AbortSignal.timeout(REQUEST_TIMEOUT_MS):undefined
   })}catch(error){
@@ -129,25 +129,43 @@ async function refresh(){
 async function bootAuth(){
  if(!live){readDemo();return}
  const params=new URLSearchParams(location.hash.slice(1));
- if(params.has('error')||params.has('error_code')){
-  authIssue=(params.get('error_description')||params.get('error')||'Email sign-in link is invalid or expired. Please request another one.').slice(0,500);
-  history.replaceState(null,'',location.pathname+location.search+'#signin');
+ const failed=params.has('error')||params.has('error_code')||params.has('error_description')
+ const retry='Email sign-in link is invalid or expired. Please request another one.'
+ let verified=null
+ if(failed||params.has('access_token')||params.has('refresh_token')){
+  history.replaceState(null,'',location.pathname+location.search+'#signin')
+  const access_token=params.get('access_token')?.trim()
+  const refresh_token=params.get('refresh_token')?.trim()
+  const now=Math.floor(Date.now()/1000)
+  const ttl=Number(params.get('expires_in')??3600)
+  const expires_at=Number(params.get('expires_at')??(now+ttl))
+  if(failed){
+   authIssue=(params.get('error_description')?.trim()||params.get('error')?.trim()||retry).slice(0,500)
+  }else if(!access_token||!refresh_token||!Number.isFinite(ttl)||ttl<=0||!Number.isFinite(expires_at)||expires_at<=now){
+   authIssue=retry
+  }else{
+   const before=localStorage.getItem(SESSION_KEY)
+   try{
+    const candidate=await request('/auth/v1/user',{skipRefresh:true,accessToken:access_token})
+    if(!candidate?.id||expires_at<=Math.floor(Date.now()/1000))authIssue=retry
+    else if(localStorage.getItem(SESSION_KEY)===before){
+     localStorage.setItem(SESSION_KEY,JSON.stringify({access_token,refresh_token,expires_at}))
+     verified=candidate
+    }
+   }catch{authIssue=retry}
+  }
  }
- if(params.has('access_token')&&params.has('refresh_token')){
-  session={access_token:params.get('access_token'),refresh_token:params.get('refresh_token'),expires_at:Math.floor(Date.now()/1000)+Number(params.get('expires_in')||3600)}
-  localStorage.setItem(SESSION_KEY,JSON.stringify(session));history.replaceState(null,'',location.pathname+location.search+'#signin')
- }
- try{session=JSON.parse(localStorage.getItem(SESSION_KEY)||'null')}catch{session=null}
+ session=readStoredSession()
  if(session){
-  if(session.expires_at && session.expires_at<Math.floor(Date.now()/1000)+100)await refresh()
+  if(session.expires_at && session.expires_at<Math.floor(Date.now()/1000)+100){verified=null;await refresh()}
   if(session){try{
-   user=await request('/auth/v1/user')
+   user=verified||await request('/auth/v1/user')
    const memberships=await rest('memberships',`select=status&user_id=eq.${encodeURIComponent(user.id)}&limit=1`)
    isMember=memberships?.[0]?.status==='active'
   }catch(error){
    user=null;isMember=false
    if(error.status===401||error.status===403){session=null;localStorage.removeItem(SESSION_KEY)}
-   else authIssue='Base could not reach the account service. Your session is preserved; try refreshing.'
+   else authIssue||='Base could not reach the account service. Your session is preserved; try refreshing.'
   }}
  }
 }
