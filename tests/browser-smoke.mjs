@@ -623,6 +623,85 @@ try{
  assert.equal(await cdp.eval('window.__requests.length'),5)
  console.log('PASS: live public REST count, fresh returns, stale auth responses and empty Explore')
 
+ // Both tabs install the mock before loading live modules. Never forward a request.
+ for(const allowed of [true,false]){
+  const space=crypto.randomUUID(),material=crypto.randomUUID(),member=crypto.randomUUID()
+  const hash='#space/'+space+'/material/'+material
+  const base=`http://127.0.0.1:${port}/`
+  const source=`(()=>{
+   const space=${JSON.stringify(space)},material=${JSON.stringify(material)}
+   const member=${JSON.stringify(member)},allowed=${allowed}
+   window.__unexpected=[]
+   window.__calls=[]
+   window.fetch=async(url,opts={})=>{
+    const {pathname:path,searchParams:q}=new URL(url,location.href)
+    const auth=opts.headers?.Authorization==='Bearer smoke-token'
+    const reply=data=>new Response(JSON.stringify(data))
+    window.__calls.push([url,opts.body||''])
+    if(path==='/auth/v1/otp'&&opts.method==='POST'&&!auth&&
+       JSON.parse(opts.body).email==='guest@example.test'){
+     window.__redirect=q.get('redirect_to')
+     return reply({})
+    }
+    if(path==='/rest/v1/spaces'&&q.get('id')==='eq.'+space){
+     window.__checked=auth
+     return reply(auth&&allowed?[{id:space,owner_id:'different-owner',visibility:'private',title:'Restricted study'}]:[])
+    }
+    if(auth){
+     if(path==='/auth/v1/user')return reply({id:member,email:'guest@example.test'})
+     if(path==='/rest/v1/memberships')return reply([{status:'active'}])
+     if(allowed&&path==='/rest/v1/materials'&&q.get('space_id')==='eq.'+space)
+      return reply([{id:material,space_id:space,type:'note',title:'Restricted observation'}])
+     if(allowed&&path==='/rest/v1/space_collaborators'&&q.get('user_id')==='eq.'+member)
+      return reply([{user_id:member}])
+     if(allowed&&['/rest/v1/space_links','/rest/v1/releases'].includes(path))return reply([])
+    }
+    window.__unexpected.push(path)
+    throw Error('Unexpected request '+path)
+   }
+  })()`
+  await cdp.eval(`localStorage.removeItem('base_v1_session')`)
+  const preload=await cdp.call('Page.addScriptToEvaluateOnNewDocument',{source})
+  await cdp.call('Page.navigate',{url:base+'?guest='+crypto.randomUUID()+hash})
+  await cdp.until(`window.__checked===false&&!!document.querySelector('main [data-action="space-signin"]')`,'guest recovery action')
+  await cdp.call('Page.removeScriptToEvaluateOnNewDocument',preload)
+  assert.doesNotMatch(await cdp.eval('document.body.innerText'),/Restricted|PRIVATE/)
+  await cdp.eval(`document.querySelector('main [data-action="space-signin"]').click()`)
+  await cdp.until(`location.hash==='#signin'&&!!document.querySelector('#signin-email')`,'existing sign-in form')
+  await cdp.eval(`(()=>{const input=document.querySelector('#signin-email');input.value='Guest@example.test';input.form.requestSubmit()})()`)
+  await cdp.until(`window.__redirect&&document.querySelector('.toast')?.textContent.includes('inbox')`,'mock OTP delivery')
+  const redirect=new URL(await cdp.eval('window.__redirect'))
+  assert.equal(redirect.origin+redirect.pathname,base)
+  assert.equal(redirect.hash,'')
+  assert.deepEqual([...redirect.searchParams.keys()],['signin_nonce'])
+  assert.match(redirect.searchParams.get('signin_nonce'),/^[a-f0-9-]{36}$/)
+  const otp=await cdp.eval(`window.__calls.filter(([url])=>url.includes('/auth/v1/otp'))`)
+  assert.equal(otp.length,1)
+  assert.doesNotMatch(decodeURIComponent(JSON.stringify(otp)),new RegExp(space+'|'+material))
+  const tab=await (await fetch(`http://127.0.0.1:${debugPort}/json/new?about:blank`,{method:'PUT'})).json()
+  const ws=new WebSocket(tab.webSocketDebuggerUrl)
+  try{
+   await new Promise((resolve,reject)=>{ws.onopen=resolve;ws.onerror=reject})
+   const callback=new CDP(ws)
+   await callback.call('Page.enable')
+   await callback.call('Runtime.enable')
+   await callback.call('Page.addScriptToEvaluateOnNewDocument',{source})
+   await callback.call('Page.navigate',{url:redirect.href+'#access_token=smoke-token&refresh_token=smoke-refresh&expires_in=3600'})
+   await callback.until(`window.__checked===true&&!!document.querySelector('main h1')`,'authenticated Space lookup')
+   assert.equal(await callback.eval('location.href'),base+hash)
+   assert.equal(await callback.eval(`localStorage.getItem('base_v1_signin_return')`),null)
+   if(allowed){
+    assert.equal(await callback.eval(`document.querySelector('.material-focused h3')?.textContent`),'Restricted observation')
+    assert.equal(await callback.eval(`!!document.querySelector('[data-action="edit-material"]')`),true)
+   }else{
+    assert.equal(await callback.eval(`document.querySelector('main h1').textContent`),'SPACE UNAVAILABLE')
+    assert.doesNotMatch(await callback.eval('document.querySelector("main").innerText'),/Restricted|PRIVATE|SIGN IN/)
+   }
+   assert.deepEqual(callback.exceptions,[])
+  }finally{ws.close();await fetch(`http://127.0.0.1:${debugPort}/json/close/${tab.id}`)}
+ }
+ console.log('PASS: mocked cross-tab email return, collaborator focus and generic denial')
+
  await cdp.call('Emulation.setDeviceMetricsOverride',{width:360,height:760,deviceScaleFactor:1,mobile:true})
  const ownerUrl=`http://127.0.0.1:${port}/?owner=${crypto.randomUUID()}#mine`
  const ownerScript=await cdp.call('Page.addScriptToEvaluateOnNewDocument',{source:`(()=>{

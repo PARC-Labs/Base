@@ -247,7 +247,10 @@ function forkSourceHtml(source){
 }
 async function spacePage(spaceId,focusId=null,info={}){
  const s=await db.getSpace(spaceId)
- if(!s)return shell('<section class="form-layout"><h1 class="screen-label">SPACE UNAVAILABLE</h1><a href="#explore">EXPLORE ↗</a></section>','space')
+ if(!s){
+  const signin=db.isLive&&!db.me().user?'<button class="text-btn" data-action="space-signin">SIGN IN ↗</button>':''
+  return shell(`<section class="form-layout"><h1 class="screen-label">SPACE UNAVAILABLE</h1><div class="form-actions">${signin}<a href="#explore">EXPLORE ↗</a></div></section>`,'space')
+ }
  if(focusId&&!s.materials.some(m=>m.id===focusId))return shell(`<section class="form-layout"><h1 class="screen-label">Material unavailable</h1><p class="notice">This material is no longer available in this Space.</p><a class="text-btn" href="#space/${e(s.id)}">Open Space ↗</a></section>`,'space')
  const {member,user}=db.me()
  const owner=!!member&&!!user&&s.owner_id===user.id,editable=!!member&&s.can_edit
@@ -290,7 +293,7 @@ function signInPage(){
  if(user)return shell(`<article class="utility-document"><h1>ACCOUNT</h1><div class="utility-copy"><p>${e(user.email||'Demo account')}</p><p class="micro">${member?'ACTIVE':'PENDING APPROVAL'}</p>${!member?'<p><button class="text-btn" data-action="check-membership">CHECK STATUS ↗</button></p>':''}<div class="form-actions">${member?'<a class="text-btn" href="#mine">MY SPACES ↗</a>':''}${!demo?'<button class="text-btn" data-action="signout">SIGN OUT</button>':'<button class="text-btn" data-action="reset-demo">RESET</button>'}</div></div></article>`,'signin')
  return shell(`<article class="utility-document"><h1>SIGN IN</h1><div class="utility-copy">${db.authErrorMessage()?`<p class="notice error" role="alert">${e(db.authErrorMessage())}</p>`:''}<form data-form="signin"><div class="field"><label for="signin-email">EMAIL</label><input id="signin-email" type="email" name="email" autocomplete="email" placeholder="Email address" required></div><button class="text-btn" type="submit">SEND LINK ↗</button><p class="notice" data-form-status role="status"></p></form></div></article>`,'signin')
 }
-async function render(){
+async function render(signInTarget=null){
  const path=route(),sequence=++renderSequence
  activeSpace=null
  document.querySelector?.('[data-form="invite-collaborator"]')?.closest('.dialog-backdrop')?.remove()
@@ -322,6 +325,10 @@ async function render(){
   else page=await explore()
   if(!current())return
   root.innerHTML=typeof page==='string'?page:page.html
+  if(path==='signin'&&signInTarget){
+   const form=root.querySelector('form[data-form="signin"]')
+   if(form)form.returnPath=signInTarget
+  }
   if(info.visibility)activeSpace=info
   if(typeof page!=='string')page.bind(current)
   const focusId=parseSpaceRoute(path)?.materialId
@@ -338,6 +345,13 @@ async function perform(fn,form){const button=form?.querySelector('button[type="s
 root.addEventListener('click',async ev=>{
  const target=ev.target.closest('[data-action]');if(!target)return;const action=target.dataset.action;
  const id=currentId();
+ if(action==='space-signin'){
+  if(!id||!db.isLive||db.me().user)return
+  const path=route().toLowerCase()
+  history.pushState(null,'','#signin')
+  await render(path)
+  return
+ }
  if(action==='download-release'){await downloadRelease(target);return}
  if(action==='menu'){appState.mobileNav=!appState.mobileNav;await render();return}
  if(action==='account'){go('signin');return}
@@ -621,7 +635,7 @@ document.addEventListener('submit',async ev=>{const form=ev.target.closest('[dat
   }),form)
   if(done){form.reset();status.textContent='Request received. We will verify it by email.'}
  }
- if(kind==='signin'){done=await perform(async()=>{await db.signIn(value(form,'email'));return true},form);if(done)toast('Check your inbox for a sign-in link. Open it in this browser.')}
+ if(kind==='signin'){done=await perform(async()=>{await db.signIn(value(form,'email'),route()==='signin'?form.returnPath:null);return true},form);if(done)toast('Check your inbox for a sign-in link. Open it in this browser.')}
 })
 root.addEventListener('dragover',ev=>{
  if(ev.dataTransfer?.types?.includes('Files')&&ev.target.closest('[data-media-dropzone]')){
