@@ -2,6 +2,69 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
 
+test('email returns are scoped to one verified callback and canonical internal routes',()=>{
+ const source=`
+ import assert from 'node:assert/strict'
+ import {webcrypto} from 'node:crypto'
+ if(!globalThis.crypto)globalThis.crypto=webcrypto
+ const base='https://example.test/Base/'
+ const space='space/'+crypto.randomUUID(),material=space+'/material/'+crypto.randomUUID()
+ const key='base_v1_signin_return',storage=new Map()
+ globalThis.localStorage={
+  getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)
+ }
+ globalThis.history={replaceState:(_,title,url)=>{globalThis.location=new URL(url,location)}}
+ let redirect,mode
+ globalThis.fetch=async(url,opts)=>{
+  if(url.includes('/auth/v1/otp?')){
+   redirect=new URL(url).searchParams.get('redirect_to')
+   assert.equal(JSON.parse(opts.body).email,'guest@example.test')
+   assert.ok(!decodeURIComponent(url).includes(space))
+   return new Response('{}',{status:mode==='send-error'?400:200})
+  }
+  if(url.endsWith('/auth/v1/user')){
+   assert.equal(opts.headers.Authorization,'Bearer fresh')
+   return Response.json({id:'verified',email:mode==='wrong'?'other@example.test':'Guest@Example.test'},
+    {status:mode==='rejected'?401:200})
+  }
+  assert.ok(url.includes('/rest/v1/memberships?'))
+  return Response.json([{status:'active'}])
+ }
+ for(mode of ['space','material','wrong','expired','future','tampered','error','rejected','missing','duplicate','ordinary','send-error']){
+  storage.clear()
+  globalThis.location=new URL(base+'#signin')
+  const db=await import('./src/store.js?return='+mode)
+  const path=mode==='space'?space:material
+  const send=()=>db.signIn(' Guest@Example.test ',path)
+  if(mode==='send-error'){await assert.rejects(send());assert.ok(!storage.has(key));continue}
+  await send()
+  const callback=new URL(redirect)
+  assert.equal(callback.origin+callback.pathname,base)
+  assert.equal(callback.hash,'')
+  assert.deepEqual([...callback.searchParams.keys()],['signin_nonce'])
+  const entry=JSON.parse(storage.get(key))
+  assert.equal(entry.nonce,callback.searchParams.get('signin_nonce'))
+  assert.doesNotMatch(storage.get(key),/guest|example/i)
+  if(mode==='expired')entry.created-=3600000
+  if(mode==='future')entry.created+=3600000
+  if(mode==='tampered')entry.path='//evil.test/'+space
+  storage.set(key,JSON.stringify(entry))
+  if(mode==='duplicate')callback.searchParams.append('signin_nonce',entry.nonce)
+  if(mode==='ordinary'){await db.signIn('guest@example.test');assert.equal(redirect,base)}
+  callback.hash=mode==='error'?'error=expired':mode==='missing'?'access_token=fresh':'access_token=fresh&refresh_token=refresh'
+  globalThis.location=new URL(callback)
+  await db.init()
+  assert.equal(location.href,base+'#'+(['space','material'].includes(mode)?path:'signin'))
+  assert.ok(!storage.has(key))
+  globalThis.location=new URL(redirect+'#access_token=fresh&refresh_token=refresh')
+  await db.init()
+  assert.equal(location.href,base+'#signin')
+ }
+ `
+ const result=spawnSync(process.execPath,['--input-type=module','--eval',source],{encoding:'utf8',env:{...process.env,BASE_PREVIEW_TEST:'0'}})
+ assert.equal(result.status,0,result.stderr)
+})
+
 test('live email-link sign-in creates only a pending identity unless preapproved',()=>{
  const source = [
   "globalThis.location={origin:'https://parc-labs.github.io',pathname:'/Base/',hash:''};",

@@ -126,14 +126,52 @@ async function refresh(){
  })()
  try{return await refreshPromise}finally{refreshPromise=null}
 }
+const RETURN_KEY='base_v1_signin_return'
+const RETURN_TTL=15*60*1000
+function validReturnPath(path){
+ if(typeof path!=='string'||path!==path.toLowerCase())return false
+ const parts=path.split('/')
+ return parts[0]==='space'&&UUID.test(parts[1])&&
+  (parts.length===2||(parts.length===4&&parts[2]==='material'&&UUID.test(parts[3])))
+}
+async function emailDigest(email,nonce){
+ const bytes=new TextEncoder().encode(nonce+':'+email.trim().toLowerCase())
+ return sha256(bytes)
+}
+async function takeReturn(nonces){
+ const take=()=>{
+  const raw=localStorage.getItem(RETURN_KEY)
+  if(!raw)return null
+  let entry
+  try{entry=JSON.parse(raw)}catch{localStorage.removeItem(RETURN_KEY);return null}
+  const age=Date.now()-entry?.created
+  if(!Number.isSafeInteger(entry?.created)||age<0||age>=RETURN_TTL||
+     !validReturnPath(entry.path)||typeof entry.nonce!=='string'||!UUID.test(entry.nonce)){
+   localStorage.removeItem(RETURN_KEY)
+   return null
+  }
+  if(!nonces.includes(entry.nonce))return null
+  localStorage.removeItem(RETURN_KEY)
+  return nonces.length===1?entry:null
+ }
+ try{
+  return globalThis.navigator?.locks?.request
+   ?await navigator.locks.request(RETURN_KEY,take):take()
+ }catch{return null}
+}
 async function bootAuth(){
  if(!live){readDemo();return}
  const params=new URLSearchParams(location.hash.slice(1));
+ const query=new URLSearchParams(location.search)
+ const nonces=query.getAll('signin_nonce')
  const failed=params.has('error')||params.has('error_code')||params.has('error_description')
  const retry='Email sign-in link is invalid or expired. Please request another one.'
- let verified=null
- if(failed||params.has('access_token')||params.has('refresh_token')){
-  history.replaceState(null,'',location.pathname+location.search+'#signin')
+ let verified=null,pending=null,callbackToken=null
+ if(failed||params.has('access_token')||params.has('refresh_token')||nonces.length){
+  query.delete('signin_nonce')
+  const search=nonces.length?(query.size?'?'+query:''):(location.search||'')
+  history.replaceState(null,'',location.pathname+search+'#signin')
+  if(nonces.length)pending=await takeReturn(nonces)
   const access_token=params.get('access_token')?.trim()
   const refresh_token=params.get('refresh_token')?.trim()
   const now=Math.floor(Date.now()/1000)
@@ -151,6 +189,7 @@ async function bootAuth(){
     else if(localStorage.getItem(SESSION_KEY)===before){
      localStorage.setItem(SESSION_KEY,JSON.stringify({access_token,refresh_token,expires_at}))
      verified=candidate
+     callbackToken=access_token
     }
    }catch{authIssue=retry}
   }
@@ -167,6 +206,15 @@ async function bootAuth(){
    if(error.status===401||error.status===403){session=null;localStorage.removeItem(SESSION_KEY)}
    else authIssue||='Base could not reach the account service. Your session is preserved; try refreshing.'
   }}
+ }
+ if(pending&&verified?.email&&user===verified){
+  try{
+   const digest=await emailDigest(verified.email,pending.nonce)
+   if(digest===pending.digest&&user===verified&&location.hash==='#signin'&&
+      session?.access_token===callbackToken&&readStoredSession()?.access_token===callbackToken&&
+      Date.now()-pending.created<RETURN_TTL)
+    history.replaceState(null,'','#'+pending.path)
+  }catch{}
  }
 }
 export async function init(){await bootAuth()}
@@ -224,16 +272,32 @@ export async function requestEarlyAccessPrivacy(values={}){
  })
  return true
 }
-export async function signIn(email){
+export async function signIn(email,returnPath=null){
  if(!live)return
  authIssue=''
  const normalized=String(email||'').trim().toLowerCase()
  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized))throw new Error('Enter a valid email address.')
+ let redirect=location.origin+location.pathname,nonce=null
+ try{
+  localStorage.removeItem(RETURN_KEY)
+  if(!user&&!readStoredSession()&&validReturnPath(returnPath)){
+   const key=id()
+   const digest=await emailDigest(normalized,key)
+   localStorage.setItem(RETURN_KEY,JSON.stringify({nonce:key,path:returnPath,digest,created:Date.now()}))
+   nonce=key
+   redirect+='?signin_nonce='+key
+  }
+ }catch{}
  // Email signup creates an identity only. Only explicitly preapproved addresses
  // receive active membership through the private database trigger.
- return request('/auth/v1/otp?redirect_to='+encodeURIComponent(location.origin+location.pathname),{
-  method:'POST',body:{email:normalized,create_user:true}
- })
+ try{
+  return await request('/auth/v1/otp?redirect_to='+encodeURIComponent(redirect),{
+   method:'POST',body:{email:normalized,create_user:true}
+  })
+ }catch(error){
+  if(nonce)await takeReturn([nonce])
+  throw error
+ }
 }
 export async function signOut(){if(!live){demo=seed();saveDemo();return}try{await request('/auth/v1/logout',{method:'POST'})}catch{}session=null;user=null;isMember=false;localStorage.removeItem(SESSION_KEY)}
 function ensureMember(){if(!me().member)throw new Error('Active membership is required.')}
